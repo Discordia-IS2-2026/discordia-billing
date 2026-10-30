@@ -1,0 +1,36 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Infrastructure draft: no business tables or definitive migrations yet.
+model OutboxEvent {
+  id               String    @id @default(uuid()) @db.Uuid
+  type             String    @db.VarChar(128)
+  aggregateType    String    @db.VarChar(64)
+  aggregateId      String    @db.Uuid
+  aggregateVersion BigInt
+  payload          Json
+  occurredAt       DateTime  @default(now()) @db.Timestamptz(3)
+  publishedAt      DateTime? @db.Timestamptz(3)
+
+  @@index([publishedAt, occurredAt, id])
+}
+
+model IdempotencyRecord {
+  actorId        String   @db.Uuid
+  operation      String   @db.VarChar(128)
+  key            String   @db.VarChar(128)
+  requestHash    String   @db.Char(64)
+  responseStatus Int
+  responseBody   Json
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  // A record is committed together with the operation's database effects.
+  // Only completed operations are persisted; failures roll back the reservation.
+  @@id([actorId, operation, key])
+}

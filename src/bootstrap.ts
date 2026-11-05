@@ -18,7 +18,7 @@ export interface BootstrapDependencies {
 export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies = {}) => {
   const logger = dependencies.logger ?? createLogger(config.logLevel);
   const database = dependencies.database ?? createDatabase(config.database);
-  const server = createApp({ database, logger });
+  const server = createApp({ database, logger, readinessTimeoutMs: config.database.timeoutMs });
   let stopping: Promise<void> | undefined;
   return {
     server,

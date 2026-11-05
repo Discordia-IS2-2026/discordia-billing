@@ -1,22 +1,38 @@
 # Discordia Billing
 
 Scaffolding del microservicio de monetización, con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
-La rama inicial del repositorio es `main`.
 
 ## Inicio local
 
 ```bash
 npm ci
-cp .env.example .env
-# Editar DATABASE_URL para una base exclusiva de Billing.
+test -f .env || cp .env.example .env
+# Revisar las credenciales de .env; nunca usar la DB de otro microservicio.
+docker compose up -d postgres --wait
 npm run prisma:generate
+npm run prisma:deploy
 npm run dev
 ```
 
 El puerto inicial es 4060 (configurable; todavía no está registrado en Infra/Gateway).
-No se levanta PostgreSQL automáticamente. Se necesita una instancia accesible mediante DATABASE_URL.
-`GET /health` ejecuta `SELECT 1`: devuelve 200 si PostgreSQL responde y 503 si falla o vence el timeout.
-La comprobación valida conectividad, no la existencia de tablas o migraciones. No requiere tablas para arrancar.
+El compose propio crea PostgreSQL 16, base `discordia_billing`, volumen `discordia-billing_billing_postgres_data`
+y puerto local `127.0.0.1:5460`, independientes de la infraestructura de los demás servicios. El puerto se
+puede cambiar con BILLING_POSTGRES_PORT (ajustando también DATABASE_URL). La contraseña del ejemplo es solo
+para desarrollo local. Si se cambian usuario/contraseña/base, actualizar POSTGRES_* y ambas DATABASE_URL.
+La configuración POSTGRES_* inicializa un volumen nuevo; cambiarla no modifica un volumen ya inicializado.
+`docker compose down` detiene este entorno sin borrar el volumen; no hace falta resetear bases para migrar.
+
+| Ruta          | Semántica                                                                               |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `GET /livez`  | 200 si el proceso atiende HTTP; no consulta dependencias externas.                      |
+| `GET /readyz` | 200 si PostgreSQL y las tablas OutboxEvent/IdempotencyRecord son accesibles; 503 si no. |
+| `GET /health` | Alias compatible de /readyz, marcado deprecated en OpenAPI.                             |
+
+Readiness tiene un límite global DATABASE_TIMEOUT_MS (3000 ms por defecto), además de los timeouts de
+conexión/consulta del driver. No expone errores internos ni credenciales. Un PostgreSQL vacío responde 503
+hasta aplicar las migraciones. No valida todo el schema: usar Prisma Migrate para detectar diferencias.
+RabbitMQ no es una dependencia crítica todavía: no hay publisher/consumer activo y no se conecta al broker.
+La aplicación puede arrancar sin PostgreSQL y seguir respondiendo /livez mientras /readyz devuelve 503.
 `GET /docs` enlaza el contrato OpenAPI disponible en `GET /openapi.json`.
 
 ## Arquitectura
@@ -31,11 +47,17 @@ La comprobación valida conectividad, no la existencia de tablas o migraciones. 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-No existen endpoints de Premium, wallets, compras ni boosts todavía. Los modelos Prisma son borradores
-de infraestructura; no se crearon migraciones. La generación y validación de Prisma no modifican la base.
-No ejecutar `prisma db push` sobre bases compartidas ni interpretar este esquema como diseño comercial definitivo.
-Los scripts `prisma:migrate` y `prisma:deploy` quedan preparados para etapas posteriores y se ejecutan explícitamente.
-No hay migraciones automáticas al iniciar ni al construir Docker.
+No existen endpoints de Premium, wallets, compras ni boosts todavía. La migración inicial
+`20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
+Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
+deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
+minúsculo de 64 caracteres y código HTTP 100..599. No son reglas comerciales de monetización.
+
+`npm run prisma:deploy` aplica migraciones pendientes sin borrar datos; repetirlo no vuelve a ejecutar una
+migración confirmada. `npm run prisma:migrate -- --name nombre` se reserva para nuevos cambios en desarrollo
+y puede requerir permisos de shadow database. No ejecutar `db push`/reset sobre bases compartidas.
+La generación/validación de Prisma no modifica la base. No hay migraciones automáticas en el arranque HTTP
+ni en el build Docker: se aplican explícitamente o mediante la tarea one-shot del compose con perfil app.
 
 ## Consistencia preparada
 
@@ -71,21 +93,37 @@ No se registran headers, bodies, connection strings ni errores crudos de drivers
 npm run prisma:validate
 npm run prisma:generate
 npm run check
+npm run test:coverage
+npm run test:integration
 ```
 
-Los tests usan recursos inyectados y no requieren PostgreSQL ni RabbitMQ. Son tests unitarios y HTTP,
-no demuestran integridad o concurrencia real en PostgreSQL. Las integraciones temporales de base de datos
-se agregarán al definir migraciones/flujos de negocio.
+`npm test` y cobertura ejecutan unitarios/HTTP con recursos inyectados; no requieren Docker. La cobertura
+nativa de Node mide los módulos cargados, excluye código generado y no incluye automáticamente el entrypoint
+src/index.ts. El arranque real de la aplicación también se verifica con la imagen Docker.
+
+Las integraciones requieren Docker y crean un contenedor PostgreSQL 16 nuevo, puerto aleatorio ligado a
+127.0.0.1, contraseña aleatoria y datos en tmpfs. El runner genera la URL; ignora DATABASE_URL y .env como
+destinos y elimina exclusivamente su contenedor al terminar (también ante errores y señales normales).
+No monta volúmenes persistentes ni usa bases existentes. Si falta Docker, falla de forma explícita.
+
+Las pruebas verifican migración desde cero, deploy repetido, ausencia de drift detectado por Prisma,
+conexión/autenticación, PK/UUID/JSON/CHECKs por SQL directo, atomicidad de outbox/idempotencia y estados
+/livez-/readyz con schema ausente y bloqueo real de PostgreSQL. No prueban pagos ni garantías externas de
+idempotencia. Las restricciones CHECK no se comparan completamente por Prisma: se validan además con SQL.
 
 ## Docker
 
 ```bash
-docker build -t discordia-billing .
-docker run --rm --env-file .env -p 4060:4060 discordia-billing
+docker compose --profile app up -d --build
 ```
 
-Desde un contenedor `localhost` se refiere al propio contenedor: DATABASE_URL debe usar un hostname
-accesible en la red Docker correspondiente. La imagen ejecuta el servicio con usuario no-root y tiene
-healthcheck. No contiene el CLI de Prisma ni aplica migraciones: se ejecutarán desde una tarea de despliegue.
+El perfil app espera PostgreSQL saludable, ejecuta la tarea migrate y solo inicia Billing si termina
+correctamente. Usa DATABASE_URL_DOCKER con hostname `postgres`, mientras DATABASE_URL apunta a localhost
+para las herramientas ejecutadas desde el host. Los servicios quedan dentro del proyecto compose de Billing.
+
+El Dockerfile tiene targets build, migrations (CLI y schema para deploy) y runtime. El runtime usa usuario
+no-root, no incluye CLI de Prisma y su healthcheck consulta /readyz. Para orquestadores que distingan
+liveness/readiness, configurar /livez para reinicio de proceso y /readyz para admisión de tráfico.
+El cierre SIGTERM/SIGINT drena HTTP antes de desconectar Prisma, con timeout para conexiones HTTP pendientes.
 
 Los cambios futuros en Infra, Gateway, Servers y clientes se detallan en [architecture.md](docs/architecture.md).

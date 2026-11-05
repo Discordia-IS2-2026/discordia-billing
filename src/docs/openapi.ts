@@ -12,6 +12,19 @@ const healthSchema = {
   },
 } as const;
 
+const readinessResponses = {
+  '200': {
+    description: 'PostgreSQL and the infrastructure tables are accessible',
+    content: { 'application/json': { schema: healthSchema } },
+  },
+  '503': {
+    description: 'PostgreSQL unavailable, infrastructure tables missing, or readiness timeout',
+    content: { 'application/json': { schema: healthSchema } },
+  },
+  '405': { $ref: '#/components/responses/Problem' },
+  '500': { $ref: '#/components/responses/Problem' },
+} as const;
+
 export const openApi = {
   openapi: '3.0.3',
   info: {
@@ -21,23 +34,47 @@ export const openApi = {
       'Infrastructure scaffold. Payment, subscription and boost operations are not exposed.',
   },
   paths: {
-    '/health': {
+    '/livez': {
       get: {
-        operationId: 'getHealth',
-        summary: 'Readiness of HTTP and PostgreSQL (not schema migration readiness)',
+        operationId: 'getLiveness',
+        summary: 'Process liveness; no PostgreSQL, RabbitMQ or other external checks',
         security: [],
         responses: {
           '200': {
-            description: 'PostgreSQL responds to SELECT 1',
-            content: { 'application/json': { schema: healthSchema } },
-          },
-          '503': {
-            description: 'PostgreSQL unavailable or timeout',
-            content: { 'application/json': { schema: healthSchema } },
+            description: 'The process can handle HTTP requests',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['service', 'status'],
+                  properties: {
+                    service: { type: 'string', enum: ['discordia-billing'] },
+                    status: { type: 'string', enum: ['ok'] },
+                  },
+                },
+              },
+            },
           },
           '405': { $ref: '#/components/responses/Problem' },
-          '500': { $ref: '#/components/responses/Problem' },
         },
+      },
+    },
+    '/readyz': {
+      get: {
+        operationId: 'getReadiness',
+        summary: 'Readiness of PostgreSQL and the infrastructure tables, with a bounded timeout',
+        description: 'RabbitMQ is not checked: no publisher or consumer is active in this stage.',
+        security: [],
+        responses: readinessResponses,
+      },
+    },
+    '/health': {
+      get: {
+        operationId: 'getHealth',
+        summary: 'Compatibility alias for /readyz',
+        deprecated: true,
+        security: [],
+        responses: readinessResponses,
       },
     },
     '/openapi.json': {

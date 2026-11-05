@@ -45,7 +45,13 @@ test('HTTP exposes health/docs, reports database failure and preserves Problem D
   const spec = await fetch(`${base}/openapi.json`);
   const contract = (await spec.json()) as { openapi: string; paths: Record<string, unknown> };
   assert.equal(contract.openapi, '3.0.3');
-  assert.deepEqual(Object.keys(contract.paths).sort(), ['/docs', '/health', '/openapi.json']);
+  assert.deepEqual(Object.keys(contract.paths).sort(), [
+    '/docs',
+    '/health',
+    '/livez',
+    '/openapi.json',
+    '/readyz',
+  ]);
 
   const invalidMethod = await fetch(`${base}/health`, { method: 'POST' });
   assert.equal(invalidMethod.status, 405);

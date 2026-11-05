@@ -9,20 +9,23 @@ import { withHttpHandling } from './http/request-handler.js';
 export interface AppDependencies {
   database: DatabaseProbe;
   logger: Logger;
+  readinessTimeoutMs?: number;
 }
 
-export const createApp = ({ database, logger }: AppDependencies) =>
+export const createApp = ({ database, logger, readinessTimeoutMs }: AppDependencies) =>
   createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
-      if (!['/health', '/openapi.json', '/docs'].includes(pathname ?? ''))
+      if (!['/livez', '/readyz', '/health', '/openapi.json', '/docs'].includes(pathname ?? ''))
         throw new HttpError(404, 'Not Found', 'NOT_FOUND', 'Route not found');
       if (req.method !== 'GET')
         throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use GET', {
           Allow: 'GET',
         });
-      if (pathname === '/health') {
-        const health = await checkHealth(database);
+      if (pathname === '/livez') {
+        sendJson(res, 200, { service: 'discordia-billing', status: 'ok' });
+      } else if (pathname === '/readyz' || pathname === '/health') {
+        const health = await checkHealth(database, readinessTimeoutMs);
         sendJson(res, health.status === 'ok' ? 200 : 503, health);
       } else if (pathname === '/openapi.json') {
         sendJson(res, 200, openApi);

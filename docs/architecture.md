@@ -13,16 +13,35 @@ comerciales todavía: precios, moneda, proveedor, reembolsos y reglas de boosts 
 
 ## HTTP actual
 
-| Método | Ruta            | Respuesta                                         |
-| ------ | --------------- | ------------------------------------------------- |
-| GET    | `/health`       | 200 PostgreSQL accesible; 503 inaccesible/timeout |
-| GET    | `/openapi.json` | 200 contrato OpenAPI 3.0.3                        |
-| GET    | `/docs`         | 200 página de entrada con enlace al JSON          |
+| Método | Ruta            | Respuesta                                             |
+| ------ | --------------- | ----------------------------------------------------- |
+| GET    | `/livez`        | 200 proceso vivo, sin consultar dependencias          |
+| GET    | `/readyz`       | 200 PostgreSQL y tablas accesibles; 503 error/timeout |
+| GET    | `/health`       | Alias compatible de /readyz                           |
+| GET    | `/openapi.json` | 200 contrato OpenAPI 3.0.3                            |
+| GET    | `/docs`         | 200 página de entrada con enlace al JSON              |
 
 Otros métodos en esas rutas devuelven 405 con Allow: GET. Rutas inexistentes devuelven 404.
 Los errores usan application/problem+json con type, title, status, detail, code, instance y requestId.
-El 503 de /health es un resultado operativo estructurado (status/checks), no un error comercial.
+El 503 de /readyz y /health es un resultado operativo estructurado (status/checks), no un error comercial.
 Todas las respuestas llevan Cache-Control: no-store y x-request-id generado por el servicio.
+
+PostgreSQL es la única dependencia crítica activa. Readiness ejecuta una lectura acotada sobre ambas
+tablas de infraestructura, dentro de DATABASE_TIMEOUT_MS. Liveness no llama al probe de base de datos.
+La falta de migraciones o un bloqueo impiden admitir tráfico, pero no justifican reiniciar un proceso vivo.
+El runtime permanece arrancado ante una caída de PostgreSQL; vuelve a estar ready al recuperar la conexión.
+
+## Migración y pruebas aisladas
+
+La migración 20261105000000_infrastructure confirma ambas tablas y el índice en una transacción. Añade
+CHECKs de formato/rango de infraestructura mediante SQL manual, además de PK/tipos definidos en Prisma.
+Prisma Migrate no representa completamente esos CHECKs; las integraciones verifican su aplicación usando
+SQL directo. No existen tablas de dominio ni relaciones hacia bases de otros microservicios.
+
+Un compose exclusivo de Billing permite desarrollo con PostgreSQL 16, volumen propio y puerto 5460.
+El perfil app incluye una tarea de migración previa al runtime, sin migraciones en el entrypoint HTTP.
+El runner de integración crea otra instancia descartable con tmpfs, credenciales y puerto aleatorios;
+no toma la URL de desarrollo como destino. La conexión real, el esquema y el rollback se verifican allí.
 
 ## Outbox e idempotencia
 

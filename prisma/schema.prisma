@@ -7,7 +7,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// Infrastructure draft: no business tables or definitive migrations yet.
+// Infrastructure only. SQL migrations also enforce CHECKs not expressible in Prisma.
 model OutboxEvent {
   id               String    @id @default(uuid()) @db.Uuid
   type             String    @db.VarChar(128)

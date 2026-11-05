@@ -36,7 +36,12 @@ conexión/consulta del driver. No expone errores internos ni credenciales. Un Po
 hasta aplicar las migraciones. No valida todo el schema: usar Prisma Migrate para detectar diferencias.
 RabbitMQ no es una dependencia crítica todavía: no hay publisher/consumer activo y no se conecta al broker.
 La aplicación puede arrancar sin PostgreSQL y seguir respondiendo /livez mientras /readyz devuelve 503.
-`GET /docs` enlaza el contrato OpenAPI disponible en `GET /openapi.json`.
+`GET /docs` y `/docs/` muestran Swagger UI interactivo (Try it out), usando el contrato de
+`GET /openapi.json`. CSS y JavaScript se sirven desde Billing, sin CDN ni envío al validador externo.
+Accediendo desde localhost/127.0.0.1 se muestra un campo «Usuario local (UUID)» para probar directamente
+sin Gateway. Solo agrega x-user-id a requests de /billing/ del mismo origen y no persiste el valor.
+Esto simula la identidad confiable exclusivamente en desarrollo; no autentica una cuenta real.
+Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó la autorización del backend.
 
 ## Arquitectura
 

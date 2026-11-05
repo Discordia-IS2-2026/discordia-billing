@@ -99,7 +99,7 @@ export const openApi = {
         operationId: 'getDocs',
         responses: {
           '200': {
-            description: 'Documentation entry page',
+            description: 'Interactive Swagger UI with locally served assets',
             content: { 'text/html': { schema: { type: 'string' } } },
           },
         },

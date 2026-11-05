@@ -18,7 +18,9 @@ export const createDatabase = (config: AppConfig['database']) => {
       await client.$queryRaw`
         SELECT
           (SELECT "id" FROM "OutboxEvent" LIMIT 1) AS "outbox",
-          (SELECT "actorId" FROM "IdempotencyRecord" LIMIT 1) AS "idempotency"
+          (SELECT "actorId" FROM "IdempotencyRecord" LIMIT 1) AS "idempotency",
+          (SELECT "id" FROM "SubscriptionPlan" LIMIT 1) AS "plans",
+          (SELECT "id" FROM "PremiumSubscription" LIMIT 1) AS "subscriptions"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

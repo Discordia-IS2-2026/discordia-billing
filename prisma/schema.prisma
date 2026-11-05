@@ -7,7 +7,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// Infrastructure only. SQL migrations also enforce CHECKs not expressible in Prisma.
+// SQL migrations also enforce CHECKs and a partial unique index not expressible here.
 model OutboxEvent {
   id               String    @id @default(uuid()) @db.Uuid
   type             String    @db.VarChar(128)
@@ -33,4 +33,65 @@ model IdempotencyRecord {
   // A record is committed together with the operation's database effects.
   // Only completed operations are persisted; failures roll back the reservation.
   @@id([actorId, operation, key])
+}
+
+enum BillingInterval {
+  MONTHS
+  DAYS
+}
+
+enum PremiumSubscriptionStatus {
+  CREATING
+  PENDING
+  RECONCILIATION_REQUIRED
+  ACTIVE
+  PAUSED
+  CANCELED
+  EXPIRED
+  FAILED
+}
+
+model SubscriptionPlan {
+  id            String                @id @default(uuid()) @db.Uuid
+  code          String                @unique @db.VarChar(64)
+  name          String                @db.VarChar(100)
+  amountMinor   BigInt
+  currency      String                @db.Char(3)
+  frequency     Int
+  interval      BillingInterval
+  enabled       Boolean               @default(true)
+  createdAt     DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime              @updatedAt @db.Timestamptz(3)
+  subscriptions PremiumSubscription[]
+}
+
+model PremiumSubscription {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  userId                 String                    @db.Uuid
+  planId                 String                    @db.Uuid
+  plan                   SubscriptionPlan          @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status                 PremiumSubscriptionStatus @default(CREATING)
+  provider               String                    @default("MERCADO_PAGO") @db.VarChar(32)
+  providerSubscriptionId String?                   @db.VarChar(128)
+  providerStatus         String?                   @db.VarChar(32)
+  checkoutUrl            String?                   @db.VarChar(2048)
+  // Immutable commercial snapshot for this contracting attempt.
+  planName               String                    @db.VarChar(100)
+  amountMinor            BigInt
+  currency               String                    @db.Char(3)
+  frequency              Int
+  interval               BillingInterval
+  payerEmail             String                    @db.VarChar(254)
+  backUrl                String                    @db.VarChar(2048)
+  idempotencyKey         String                    @db.VarChar(128)
+  requestHash            String                    @db.Char(64)
+  lastErrorCode          String?                   @db.VarChar(64)
+  lastReconciledAt       DateTime?                 @db.Timestamptz(3)
+  createdAt              DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime                  @updatedAt @db.Timestamptz(3)
+
+  @@unique([userId, idempotencyKey])
+  @@unique([provider, providerSubscriptionId])
+  @@index([userId, createdAt, id])
+  @@index([status, createdAt, id])
 }

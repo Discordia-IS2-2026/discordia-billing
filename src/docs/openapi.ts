@@ -1,3 +1,8 @@
+import {
+  subscriptionPaths,
+  subscriptionSchemas,
+} from '../modules/subscriptions/subscriptions.openapi.js';
+
 const healthSchema = {
   type: 'object',
   required: ['service', 'status', 'checks'],
@@ -31,9 +36,10 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Infrastructure scaffold. Payment, subscription and boost operations are not exposed.',
+      'Local Premium catalog and hosted subscription checkout. No payment verification, entitlements, wallets or boosts yet. Public authentication belongs to Gateway; Billing accepts only trusted forwarded identity on a private network.',
   },
   paths: {
+    ...subscriptionPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',
@@ -101,7 +107,17 @@ export const openApi = {
     },
   },
   components: {
+    securitySchemes: {
+      gatewayBearer: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Validated by Gateway, which injects trusted x-user-id. Never expose Billing directly to the internet.',
+      },
+    },
     schemas: {
+      ...subscriptionSchemas,
       ProblemDetails: {
         type: 'object',
         required: ['type', 'title', 'status', 'detail', 'code', 'instance', 'requestId'],

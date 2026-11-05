@@ -4,21 +4,45 @@ import type { AppConfig } from './config/index.js';
 import type { DatabaseProbe } from './health/health.js';
 import { createDatabase } from './infra/database/prisma.js';
 import { createLogger } from './logging/logger.js';
+import type { PrismaClient } from './generated/prisma/client.js';
+import { MercadoPagoProvider } from './infra/payments/mercado-pago.provider.js';
+import { SubscriptionsService } from './modules/subscriptions/subscriptions.service.js';
+import { SubscriptionsRepository } from './modules/subscriptions/subscriptions.repository.js';
+import type { SubscriptionsApi } from './modules/subscriptions/subscriptions.controller.js';
 
 interface DatabaseResource extends DatabaseProbe {
   close(): Promise<void>;
+  client?: PrismaClient;
 }
 
 export interface BootstrapDependencies {
   database?: DatabaseResource;
   logger?: Logger;
+  subscriptions?: SubscriptionsApi;
 }
 
 // Composition root: owns concrete resources; app.ts knows only injected ports.
 export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies = {}) => {
   const logger = dependencies.logger ?? createLogger(config.logLevel);
   const database = dependencies.database ?? createDatabase(config.database);
-  const server = createApp({ database, logger, readinessTimeoutMs: config.database.timeoutMs });
+  const provider = config.mercadoPago
+    ? new MercadoPagoProvider(config.mercadoPago.accessToken, config.mercadoPago.timeoutMs)
+    : null;
+  const subscriptions =
+    dependencies.subscriptions ??
+    (database.client
+      ? new SubscriptionsService(
+          new SubscriptionsRepository(database.client),
+          provider,
+          config.mercadoPago?.backUrl ?? null,
+        )
+      : undefined);
+  const server = createApp({
+    database,
+    logger,
+    readinessTimeoutMs: config.database.timeoutMs,
+    subscriptions,
+  });
   let stopping: Promise<void> | undefined;
   return {
     server,

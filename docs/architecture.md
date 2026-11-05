@@ -6,28 +6,33 @@ Billing será fuente de verdad de saldos, pagos, suscripciones y boosts. Users m
 Servers mantiene emojis y proyecta beneficios efectivos derivados de boosts. Expedientes de investigación
 quedan fuera de Billing. No hay transacciones distribuidas ni acceso directo a otras bases.
 
-Se reservarán módulos wallets, payments, subscriptions y boosts cuando se implemente su primera operación.
+El módulo subscriptions implementa catálogo e inicio de contratación. Se reservarán wallets, payments
+y boosts cuando se implemente su primera operación.
 El ledger registrará débitos/créditos inmutables y sus referencias; los pagos tendrán estados mutables y
-recibos de webhook deduplicados. Montos monetarios y puntos se representarán con enteros. No hay tablas
-comerciales todavía: precios, moneda, proveedor, reembolsos y reglas de boosts siguen sin acordarse.
+recibos de webhook deduplicados. Montos monetarios y puntos se representan con enteros. El catálogo
+Premium mensual inicial es ARS 9999.99; reembolsos, activación, renovaciones y reglas de boosts quedan pendientes.
 
 ## HTTP actual
 
-| Método | Ruta            | Respuesta                                             |
-| ------ | --------------- | ----------------------------------------------------- |
-| GET    | `/livez`        | 200 proceso vivo, sin consultar dependencias          |
-| GET    | `/readyz`       | 200 PostgreSQL y tablas accesibles; 503 error/timeout |
-| GET    | `/health`       | Alias compatible de /readyz                           |
-| GET    | `/openapi.json` | 200 contrato OpenAPI 3.0.3                            |
-| GET    | `/docs`         | 200 página de entrada con enlace al JSON              |
+| Método | Ruta                                | Respuesta                                             |
+| ------ | ----------------------------------- | ----------------------------------------------------- |
+| GET    | `/livez`                            | 200 proceso vivo, sin consultar dependencias          |
+| GET    | `/readyz`                           | 200 PostgreSQL y tablas accesibles; 503 error/timeout |
+| GET    | `/health`                           | Alias compatible de /readyz                           |
+| GET    | `/openapi.json`                     | 200 contrato OpenAPI 3.0.3                            |
+| GET    | `/docs`                             | 200 página de entrada con enlace al JSON              |
+| GET    | `/billing/plans`                    | Catálogo local, requiere identidad autenticada        |
+| GET    | `/billing/me/premium/subscription`  | Estado del actor o null                               |
+| POST   | `/billing/me/premium/subscriptions` | Inicio idempotente de contratación, 201/202           |
 
 Otros métodos en esas rutas devuelven 405 con Allow: GET. Rutas inexistentes devuelven 404.
 Los errores usan application/problem+json con type, title, status, detail, code, instance y requestId.
 El 503 de /readyz y /health es un resultado operativo estructurado (status/checks), no un error comercial.
 Todas las respuestas llevan Cache-Control: no-store y x-request-id generado por el servicio.
 
-PostgreSQL es la única dependencia crítica activa. Readiness ejecuta una lectura acotada sobre ambas
-tablas de infraestructura, dentro de DATABASE_TIMEOUT_MS. Liveness no llama al probe de base de datos.
+PostgreSQL es la única dependencia crítica para readiness. Se leen de forma acotada las cuatro tablas,
+dentro de DATABASE_TIMEOUT_MS. Liveness no llama al probe de base de datos. Mercado Pago es necesario
+para iniciar checkout, pero su disponibilidad no bloquea la lectura del catálogo o estado local.
 La falta de migraciones o un bloqueo impiden admitir tráfico, pero no justifican reiniciar un proceso vivo.
 El runtime permanece arrancado ante una caída de PostgreSQL; vuelve a estar ready al recuperar la conexión.
 
@@ -36,7 +41,8 @@ El runtime permanece arrancado ante una caída de PostgreSQL; vuelve a estar rea
 La migración 20261105000000_infrastructure confirma ambas tablas y el índice en una transacción. Añade
 CHECKs de formato/rango de infraestructura mediante SQL manual, además de PK/tipos definidos en Prisma.
 Prisma Migrate no representa completamente esos CHECKs; las integraciones verifican su aplicación usando
-SQL directo. No existen tablas de dominio ni relaciones hacia bases de otros microservicios.
+SQL directo. La migración 20261105010000_premium_checkout agrega planes y suscripciones, con un índice
+único parcial para estados abiertos. No hay relaciones hacia bases de otros microservicios.
 
 Un compose exclusivo de Billing permite desarrollo con PostgreSQL 16, volumen propio y puerto 5460.
 El perfil app incluye una tarea de migración previa al runtime, sin migraciones en el entrypoint HTTP.
@@ -53,9 +59,12 @@ deberá serializarse como string decimal en JSON. No se implementó todavía lea
 
 IdempotencyRecord tiene PK compuesta (actorId, operation, key), SHA-256 del input validado y respuesta
 terminada. Persistir respuesta/efectos/outbox juntos evita resultados confirmados parcialmente. Un hash
-distinto con la misma clave produce 409 IDEMPOTENCY_KEY_REUSED. El scaffolding no implementa reservas de
-pagos externos, ejecución de operaciones, replays HTTP ni deduplicación de webhooks. Estas garantías
-deben completarse y probarse antes de habilitar rutas monetarias.
+distinto con la misma clave produce 409 IDEMPOTENCY_KEY_REUSED. Las suscripciones usan además una reserva
+durable CREATING antes de llamar a MP. Una llamada externa incierta se reconcilia por lecturas, sin un nuevo
+POST. La confirmación local y respuesta idempotente se guardan en la misma transacción. No hay deduplicación
+de webhooks, pagos confirmados ni activación de beneficios en esta etapa.
+
+El flujo y los contratos de extensión están documentados en [premium-subscriptions.md](contracts/premium-subscriptions.md).
 
 ## Integraciones posteriores (sin cambios en otros repositorios en esta etapa)
 

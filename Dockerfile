@@ -10,7 +10,7 @@ RUN npm run prisma:generate && npm run build
 # One-shot deployment task; migrations never run as part of application startup.
 FROM build AS migrations
 USER node
-CMD ["npm", "run", "prisma:deploy"]
+CMD ["sh", "-c", "npm run prisma:deploy && node dist/seed.js"]
 
 FROM node:24-alpine AS runtime
 WORKDIR /app

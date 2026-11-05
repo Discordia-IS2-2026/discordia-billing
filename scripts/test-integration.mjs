@@ -75,7 +75,20 @@ try {
   console.log(
     'Running Billing integration tests against a fresh temporary PostgreSQL 16 instance.',
   );
-  const args = ['--import', 'tsx', '--test', resolve(root, 'test/integration/postgres.test.ts')];
+  const coverage = process.argv.includes('--coverage')
+    ? [
+        '--experimental-test-coverage',
+        '--test-coverage-include=src/**/*.ts',
+        '--test-coverage-exclude=src/generated/**',
+      ]
+    : [];
+  const args = [
+    '--import',
+    'tsx',
+    '--test',
+    ...coverage,
+    resolve(root, 'test/integration/postgres.test.ts'),
+  ];
   const code = await new Promise((resolveCode, reject) => {
     child = spawn(process.execPath, args, {
       cwd: root,

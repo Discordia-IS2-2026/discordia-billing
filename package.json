@@ -16,11 +16,14 @@
     "format:check": "prettier . --check",
     "test": "node --import tsx --test test/*.test.ts",
     "test:integration": "npm run prisma:generate && node scripts/test-integration.mjs",
+    "test:integration:coverage": "npm run prisma:generate && node scripts/test-integration.mjs --coverage",
     "test:coverage": "node --import tsx --test --experimental-test-coverage --test-coverage-include='src/**/*.ts' --test-coverage-exclude='src/generated/**' test/*.test.ts",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
+    "prisma:seed": "node --import tsx src/seed.ts",
+    "subscriptions:reconcile": "node --import tsx src/reconcile-subscription.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

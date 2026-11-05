@@ -5,17 +5,45 @@ import { checkHealth, type DatabaseProbe } from './health/health.js';
 import { HttpError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
+import {
+  SubscriptionsController,
+  type SubscriptionsApi,
+} from './modules/subscriptions/subscriptions.controller.js';
 
 export interface AppDependencies {
   database: DatabaseProbe;
   logger: Logger;
   readinessTimeoutMs?: number;
+  subscriptions?: SubscriptionsApi;
 }
 
-export const createApp = ({ database, logger, readinessTimeoutMs }: AppDependencies) =>
-  createServer(
+export const createApp = ({
+  database,
+  logger,
+  readinessTimeoutMs,
+  subscriptions,
+}: AppDependencies) => {
+  const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
+  return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (
+        [
+          '/billing/plans',
+          '/billing/me/premium/subscription',
+          '/billing/me/premium/subscriptions',
+        ].includes(pathname ?? '')
+      ) {
+        if (!controller)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BILLING_UNAVAILABLE',
+            'Billing storage is not configured',
+          );
+        await controller.handle(req, res, pathname!);
+        return;
+      }
       if (!['/livez', '/readyz', '/health', '/openapi.json', '/docs'].includes(pathname ?? ''))
         throw new HttpError(404, 'Not Found', 'NOT_FOUND', 'Route not found');
       if (req.method !== 'GET')
@@ -42,3 +70,4 @@ export const createApp = ({ database, logger, readinessTimeoutMs }: AppDependenc
       }
     }, logger),
   );
+};

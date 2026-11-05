@@ -31,6 +31,48 @@ export interface ReconciliationClaim {
 export class PremiumRepository {
   constructor(readonly db: PrismaClient) {}
 
+  inspectionSnapshot(id: string) {
+    // Separate from reconciliation: consistent local reads, with PostgreSQL
+    // itself rejecting accidental writes inside this transaction.
+    return this.db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const subscription = await tx.premiumSubscription.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            provider: true,
+            providerSubscriptionId: true,
+            status: true,
+            providerStatus: true,
+            providerUpdatedAt: true,
+            lastReconciledAt: true,
+            amountMinor: true,
+            currency: true,
+            frequency: true,
+            interval: true,
+          },
+        });
+        if (!subscription) return null;
+        const payments = await tx.premiumPayment.findMany({
+          where: { subscriptionId: id },
+          orderBy: [{ approvedAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            providerPaymentId: true,
+            providerInvoiceId: true,
+            amountMinor: true,
+            currency: true,
+            approvedAt: true,
+            period: { select: { id: true, startsAt: true, endsAt: true } },
+          },
+        });
+        return { subscription, payments };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
+  }
+
   receive(topic: NotificationTopic, resourceId: string, now = new Date()) {
     return this.db.mercadoPagoNotification.upsert({
       where: { topic_resourceId: { topic, resourceId } },

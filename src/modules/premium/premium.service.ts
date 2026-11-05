@@ -10,6 +10,7 @@ import type {
 } from './premium.repository.js';
 import { periodEnd } from './premium-periods.js';
 import { PremiumProcessingError } from './premium.errors.js';
+import { providerInvoices } from './premium-invoices.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -105,36 +106,8 @@ export class PremiumService {
   }
 
   private async invoices(filter: { subscriptionId?: string; paymentId?: string }) {
-    const seen = new Set<string>();
-    for (let offset = 0; ;) {
-      const page = await this.provider.searchInvoices(filter, offset);
-      if (page.data.length === 0 && offset < page.total)
-        throw new PremiumProcessingError('INCOMPLETE_PROVIDER_SEARCH', true);
-      if (
-        page.offset !== offset ||
-        !Number.isSafeInteger(page.limit) ||
-        page.limit < 1 ||
-        page.data.length > page.limit
-      )
-        throw new PremiumProcessingError('MP_INVALID_PAGINATION');
-      for (const invoice of page.data) {
-        if (seen.has(invoice.id))
-          throw new PremiumProcessingError('INCONSISTENT_PROVIDER_SEARCH', true);
-        if (
-          (filter.subscriptionId && invoice.subscriptionId !== filter.subscriptionId) ||
-          (filter.paymentId && invoice.paymentId !== filter.paymentId)
-        )
-          throw new PremiumProcessingError('MP_SEARCH_RESOURCE_MISMATCH');
-        seen.add(invoice.id);
-        await this.verifyInvoice(invoice.id);
-      }
-      // Advance using the provider's effective window, not an assumed page size.
-      if (page.data.length < page.limit && page.offset + page.data.length < page.total)
-        throw new PremiumProcessingError('INCOMPLETE_PROVIDER_SEARCH', true);
-      offset = page.offset + page.limit;
-      if (offset >= page.total) return;
-      if (offset >= 10000) throw new PremiumProcessingError('PROVIDER_SEARCH_LIMIT');
-    }
+    for await (const invoice of providerInvoices(this.provider, filter))
+      await this.verifyInvoice(invoice.id);
   }
 
   private async reconcileContract(

@@ -203,7 +203,101 @@ sus efectos sobre nuevas contrataciones quedan fuera de esta etapa.
   más, sin afirmar una reconciliación completa. Un cambio de paginación puede
   requerir la siguiente pasada; la idempotencia permite repetirla.
 
-Reconciliación manual operativa (no endpoint público de soporte):
+## Comandos operativos: inspeccionar y reconciliar
+
+Ambos reciben el **UUID local de `PremiumSubscription`**, nunca el ID de Mercado
+Pago. Utilizan la configuración de entorno existente del servicio Premium
+(`DATABASE_URL`, credenciales, cuenta vendedora y modo de verificación de MP).
+No requieren JWT, no son endpoints HTTP y cierran su cliente PostgreSQL al terminar.
+
+| Comando             | Propósito                                      | Efectos sobre datos                                                                                    |
+| ------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `premium:inspect`   | Diagnosticar datos locales y consultar MP.     | Ninguno. Solo lectura.                                                                                 |
+| `premium:reconcile` | Verificar cobros y recuperar el procesamiento. | Puede sincronizar estado remoto, registrar pagos/períodos faltantes y reactivar trabajos relacionados. |
+
+### Inspección estrictamente read-only
+
+```bash
+npm run premium:inspect -- <subscriptionId>
+# Ejemplo con la suscripción de desarrollo existente:
+npm run premium:inspect -- 8a4bd714-af07-447f-89dc-ee662aaa5231
+
+# Con la imagen actualizada/compilada:
+docker compose exec billing node dist/inspect-premium.js <subscriptionId>
+```
+
+Para obtener JSON sin los banners de npm:
+`npm run --silent premium:inspect -- <subscriptionId>`.
+
+La salida incluye:
+
+- `local`: IDs local/remoto, proveedor, estado local, `providerStatus` guardado,
+  `providerUpdatedAt`, `lastReconciledAt`, términos comerciales, pagos y sus
+  períodos. `coverage` reutiliza el cálculo de cobertura actual de Billing;
+  `latestPaidPeriodEndsAt` permite ver el vencimiento histórico aun si ya expiró.
+- `remote`: estado y `last_modified` consultados en MP, cuotas e información
+  seleccionada de sus pagos. La búsqueda pagina con el mecanismo compartido
+  de reconciliación y consulta los recursos individuales; no utiliza webhooks
+  guardados como prueba del estado remoto. Los pagos repetidos se consultan una vez.
+- `summary`: cantidades de pagos/períodos locales y recursos leídos de MP.
+- `comparison`: diferencias con códigos estables, como `PROVIDER_STATUS_MISMATCH`,
+  `PROVIDER_VERSION_MISMATCH`, `APPROVED_PAYMENT_MISSING_LOCALLY`,
+  `LOCAL_PAID_PERIOD_MISSING`, diferencias de identidad/términos o reembolsos.
+  No modifica la cobertura ni determina que un pago sea elegible para activarla.
+
+Ejemplo reducido de una inspección completada con una diferencia:
+
+```json
+{
+  "operation": "premium.inspect",
+  "complete": true,
+  "readOnly": true,
+  "comparison": {
+    "result": "differences_detected",
+    "differences": [
+      {
+        "code": "PROVIDER_STATUS_MISMATCH",
+        "field": "providerStatus",
+        "local": "pending",
+        "remote": "authorized"
+      }
+    ],
+    "grantsBenefits": false,
+    "performsReconciliation": false
+  }
+}
+```
+
+Exit code **0** significa que la inspección se completó, incluso si encontró
+diferencias. No significa que se hayan sincronizado los datos. Argumentos
+inválidos, suscripción inexistente, contrato sin vínculo MP o fallos de DB/API
+producen exit code **1**, JSON de error en stderr con `complete:false` y código
+sanitizado; no se imprime un reporte parcial como exitoso. Un error en una página
+posterior o al consultar un pago también falla la inspección completa. No hay
+retries automáticos ni intentos de vincular contratos faltantes.
+
+El snapshot local se obtiene con `REPEATABLE READ` y `SET TRANSACTION READ ONLY`:
+PostgreSQL rechaza escrituras accidentales en ese recorrido. Después se cierra
+esa transacción y se consulta MP exclusivamente mediante GET. El comando no
+importa/arranca el worker, no invoca `PremiumService.reconcile`, no sincroniza
+`providerStatus`, no reclama jobs ni modifica notificaciones/outbox.
+
+No existe un snapshot atómico distribuido entre PostgreSQL y MP. `observation`
+incluye tiempos de lectura y marca `independent_local_and_provider_snapshots`;
+un webhook o cobro concurrente puede explicar una diferencia transitoria. Si
+una cuota local no aparece en la búsqueda, se consulta directamente y se informa
+`LOCAL_INVOICE_NOT_IN_REMOTE_SEARCH`; no se elimina ni se declara inexistente por
+esa ausencia. El comando no promete demostrar sincronización absoluta ni es una
+verificación de autorización/activación de beneficios.
+
+La salida usa una lista explícita de campos; no expone emails, tokens, datos de
+tarjetas/bancos ni cuerpos completos del proveedor. Las referencias externas
+ajenas y los IDs del vendedor se comparan sin imprimir sus valores.
+
+### Reconciliación manual (con escrituras locales)
+
+Usar este comando **solo cuando se quiere recuperar/sincronizar**, no para
+inspeccionar:
 
 ```bash
 npm run premium:reconcile -- <UUID-local-de-PremiumSubscription>

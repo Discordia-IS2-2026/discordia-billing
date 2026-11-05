@@ -24,6 +24,8 @@ import { bootstrap } from '../../src/bootstrap.js';
 import { loadConfig } from '../../src/config/index.js';
 import { SubscriptionProviderError } from '../../src/infra/payments/subscription-provider.js';
 import { maxProcessingAttempts } from '../../src/modules/premium/premium.errors.js';
+import { PremiumInspector } from '../../src/modules/premium/premium-inspector.js';
+import { inspectPremiumCommand } from '../../src/modules/premium/inspect-premium.command.js';
 
 class Provider implements PremiumPaymentProvider {
   contracts = new Map<string, RemoteContract>();
@@ -885,6 +887,81 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
         await runtime.stop();
       }
       assert.equal(runtime.notificationServer!.listening, false);
+    },
+  );
+
+  await t.test(
+    'premium inspection reads PostgreSQL without altering contracts, payments, periods, notifications, jobs or outbox',
+    async () => {
+      const f = await fixture();
+      const { invoice } = f.charge();
+      await f.service.verifyInvoice(invoice.id);
+      await db.premiumSubscription.update({
+        where: { id: f.local.id },
+        data: { providerStatus: 'pending', providerUpdatedAt: null },
+      });
+      await repository.receive('subscription_preapproval', f.local.providerSubscriptionId!);
+      const tables = [
+        'PremiumSubscription',
+        'PremiumPayment',
+        'PremiumPeriod',
+        'MercadoPagoNotification',
+        'OutboxEvent',
+        'IdempotencyRecord',
+      ];
+      const state = () =>
+        Promise.all(
+          tables.map((table) =>
+            db.$queryRawUnsafe(
+              `SELECT to_jsonb(t) AS row FROM "${table}" t ORDER BY to_jsonb(t)::text`,
+            ),
+          ),
+        );
+      const before = await state();
+      const inspector = new PremiumInspector(
+        repository,
+        f.provider,
+        { collectorId: '123', liveMode: false },
+        () => new Date('2027-01-15Z'),
+      );
+      const report = await inspector.inspect(f.local.id);
+      assert.equal(report.complete, true);
+      assert.equal(report.local.providerStatus, 'pending');
+      assert.equal(report.remote.status, 'authorized');
+      assert.equal(report.summary.localPaidPeriods, 1);
+      assert.equal(report.summary.localPayments, 1);
+      assert.equal(report.local.coverage.active, true);
+      assert.ok(report.comparison.differences.some((d) => d.code === 'PROVIDER_STATUS_MISMATCH'));
+      assert.deepEqual(await state(), before);
+      f.provider.offline = true;
+      const failed = await inspectPremiumCommand([f.local.id], () => ({
+        inspector,
+        close: async () => undefined,
+      }));
+      assert.equal(failed.exitCode, 1);
+      assert.equal('report' in failed, false);
+      assert.deepEqual(await state(), before);
+    },
+  );
+
+  await t.test(
+    'PostgreSQL rejects writes under the READ ONLY mode used by inspection',
+    async () => {
+      await assert.rejects(
+        db.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+            await tx.$executeRaw`UPDATE "PremiumSubscription" SET "providerStatus" = "providerStatus"`;
+          },
+          { isolationLevel: 'RepeatableRead' },
+        ),
+        (error: unknown) => {
+          assert.ok(error && typeof error === 'object' && 'code' in error);
+          assert.equal(error.code, 'P2010');
+          // The transaction never committed any financial or scheduling mutation.
+          return true;
+        },
+      );
     },
   );
 };

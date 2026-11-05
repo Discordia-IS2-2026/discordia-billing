@@ -121,6 +121,9 @@ períodos confirmados y scheduling de reconciliación. No altera migraciones ya 
   confirmados y fecha actual. Un contrato autorizado por sí solo no concede Premium.
 - `npm run premium:reconcile -- <UUID-local>`: recuperar cobros perdidos desde API sin crear otro checkout.
   El worker usa la misma verificación para renovaciones, con scheduling persistido y retries.
+- `npm run premium:inspect -- <UUID-local>`: diagnóstico JSON de datos locales y MP,
+  sin reconciliar ni modificar suscripciones, pagos, períodos, notificaciones o jobs.
+  En Docker: `docker compose exec billing node dist/inspect-premium.js <UUID-local>`.
 
 Para activar esta etapa configurar también `MERCADOPAGO_NOTIFICATIONS_MODE`,
 `MERCADOPAGO_NOTIFICATIONS_SECRET`, `MERCADOPAGO_COLLECTOR_ID` y `MERCADOPAGO_LIVE_MODE`.

@@ -28,7 +28,12 @@ export interface SubscriptionProvider {
 }
 
 export class SubscriptionProviderError extends Error {
-  constructor(public readonly outcome: 'REJECTED' | 'UNKNOWN') {
+  constructor(
+    public readonly outcome: 'REJECTED' | 'UNKNOWN',
+    public readonly code = outcome === 'REJECTED' ? 'MP_REQUEST_REJECTED' : 'MP_UNAVAILABLE',
+    public readonly retryable = outcome === 'UNKNOWN',
+    public readonly httpStatus?: number,
+  ) {
     super('Subscription provider request could not be completed');
   }
 }

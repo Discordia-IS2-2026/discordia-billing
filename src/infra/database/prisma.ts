@@ -20,7 +20,10 @@ export const createDatabase = (config: AppConfig['database']) => {
           (SELECT "id" FROM "OutboxEvent" LIMIT 1) AS "outbox",
           (SELECT "actorId" FROM "IdempotencyRecord" LIMIT 1) AS "idempotency",
           (SELECT "id" FROM "SubscriptionPlan" LIMIT 1) AS "plans",
-          (SELECT "id" FROM "PremiumSubscription" LIMIT 1) AS "subscriptions"
+          (SELECT "providerUpdatedAt" FROM "PremiumSubscription" LIMIT 1) AS "subscriptions",
+          (SELECT "blockedGeneration" FROM "MercadoPagoNotification" LIMIT 1) AS "notifications",
+          (SELECT "id" FROM "PremiumPayment" LIMIT 1) AS "payments",
+          (SELECT "id" FROM "PremiumPeriod" LIMIT 1) AS "periods"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

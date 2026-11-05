@@ -5,6 +5,12 @@ import { checkHealth, type DatabaseProbe } from './health/health.js';
 import { HttpError } from './http/errors.js';
 import { sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
+import { getUserId } from './http/identity.js';
+import {
+  notificationPath,
+  type NotificationsController,
+} from './modules/premium/notifications.http.js';
+import type { PremiumRepository } from './modules/premium/premium.repository.js';
 import {
   SubscriptionsController,
   type SubscriptionsApi,
@@ -15,6 +21,8 @@ export interface AppDependencies {
   logger: Logger;
   readinessTimeoutMs?: number;
   subscriptions?: SubscriptionsApi;
+  notifications?: NotificationsController;
+  premium?: Pick<PremiumRepository, 'benefits'>;
 }
 
 export const createApp = ({
@@ -22,11 +30,33 @@ export const createApp = ({
   logger,
   readinessTimeoutMs,
   subscriptions,
+  notifications,
+  premium,
 }: AppDependencies) => {
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (pathname === notificationPath && notifications) {
+        await notifications.handle(req, res);
+        return;
+      }
+      if (pathname === '/billing/me/premium/benefits') {
+        const actor = getUserId(req.headers);
+        if (req.method !== 'GET')
+          throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use GET', {
+            Allow: 'GET',
+          });
+        if (!premium)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BILLING_UNAVAILABLE',
+            'Premium storage is not configured',
+          );
+        sendJson(res, 200, { data: await premium.benefits(actor) });
+        return;
+      }
       if (await serveDocs(req, res, pathname ?? '/')) return;
       if (
         [

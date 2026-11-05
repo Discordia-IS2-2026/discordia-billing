@@ -1,8 +1,8 @@
 # Discordia Billing
 
 Microservicio de monetización con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
-Incluye catálogo local e inicio de contratación Premium con checkout alojado de Mercado Pago.
-La confirmación de pagos y activación de beneficios todavía no están implementadas.
+Incluye catálogo local, checkout alojado de Mercado Pago, recepción durable de notificaciones,
+verificación de cobros individuales y períodos Premium confirmados.
 
 ## Inicio local
 
@@ -25,11 +25,11 @@ para desarrollo local. Si se cambian usuario/contraseña/base, actualizar POSTGR
 La configuración POSTGRES_* inicializa un volumen nuevo; cambiarla no modifica un volumen ya inicializado.
 `docker compose down` detiene este entorno sin borrar el volumen; no hace falta resetear bases para migrar.
 
-| Ruta          | Semántica                                                                   |
-| ------------- | --------------------------------------------------------------------------- |
-| `GET /livez`  | 200 si el proceso atiende HTTP; no consulta dependencias externas.          |
-| `GET /readyz` | 200 si PostgreSQL y las cuatro tablas de Billing son accesibles; 503 si no. |
-| `GET /health` | Alias compatible de /readyz, marcado deprecated en OpenAPI.                 |
+| Ruta          | Semántica                                                            |
+| ------------- | -------------------------------------------------------------------- |
+| `GET /livez`  | 200 si el proceso atiende HTTP; no consulta dependencias externas.   |
+| `GET /readyz` | 200 si PostgreSQL y las tablas de Billing son accesibles; 503 si no. |
+| `GET /health` | Alias compatible de /readyz, marcado deprecated en OpenAPI.          |
 
 Readiness tiene un límite global DATABASE_TIMEOUT_MS (3000 ms por defecto), además de los timeouts de
 conexión/consulta del driver. No expone errores internos ni credenciales. Un PostgreSQL vacío responde 503
@@ -55,10 +55,13 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/infra/payments/subscription-provider.ts`: puerto de creación/consulta de contratos de suscripción.
 - `src/infra/payments/mercado-pago.provider.ts`: adaptador HTTP MP con timeout, validación y errores sanitizados.
 - `src/modules/subscriptions`: DTOs, catálogo, reservas transaccionales, contratación y reconciliación.
+- `src/modules/premium`: inbox durable, validación de notificaciones, cobros, períodos y worker recuperable.
+- `src/infra/payments/premium-payment-provider.ts`: puerto para consultar contratos, cuotas y pagos.
+- `src/infra/payments/mercado-pago-premium.provider.ts`: adaptador de verificación y búsqueda paginada.
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-No existen wallets, compras de puntos, boosts ni activación Premium todavía. La migración inicial
+No existen wallets, compras de puntos ni boosts. La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -105,10 +108,42 @@ a Mercado Pago ni utiliza el plan MP creado anteriormente. El comando está disp
 `npm run prisma:seed` o `node dist/seed.js`. El target Docker migrations despliega y ejecuta ese seed.
 La reserva de un checkout abandonado no se libera automáticamente: requiere verificar el estado remoto.
 
-Ver ejemplos, límites de reconciliación y los contratos pendientes de webhooks/renovaciones/cancelación
-en [premium-subscriptions.md](docs/contracts/premium-subscriptions.md). Antes de completar SCRUM-92 faltan
-verificación de pagos, períodos pagados, activación y eventos de beneficios. No hay webhooks ni cancelación
-expuestos todavía y no se probó un cobro real/sandbox con credenciales del vendedor en esta etapa.
+Ver ejemplos de contratación en [premium-subscriptions.md](docs/contracts/premium-subscriptions.md).
+
+## Premium: cobros y renovaciones
+
+La migración nueva `20261105020000_premium_payments` agrega inbox de notificaciones, pagos aprobados,
+períodos confirmados y scheduling de reconciliación. No altera migraciones ya aplicadas.
+
+- `POST /billing/webhooks/mercadopago`: público, sin JWT, autenticación explícita según Webhooks/IPN.
+  Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
+- `GET /billing/me/premium/benefits`: privado/autenticado; `{data:{active,validUntil}}` según períodos
+  confirmados y fecha actual. Un contrato autorizado por sí solo no concede Premium.
+- `npm run premium:reconcile -- <UUID-local>`: recuperar cobros perdidos desde API sin crear otro checkout.
+  El worker usa la misma verificación para renovaciones, con scheduling persistido y retries.
+
+Para activar esta etapa configurar también `MERCADOPAGO_NOTIFICATIONS_MODE`,
+`MERCADOPAGO_NOTIFICATIONS_SECRET`, `MERCADOPAGO_COLLECTOR_ID` y `MERCADOPAGO_LIVE_MODE`.
+El modo no se deduce ni se cambia automáticamente al fallar una firma.
+
+**Ngrok:** usar `ngrok http 4061`, con destino
+`https://<tunel>.ngrok-free.app/billing/webhooks/mercadopago`. El puerto 4061 solo expone el receptor;
+no publicar 4060, que confía en identidad Gateway. Para IPN agregar el callback token a la URL.
+Los detalles, la ambigüedad de `notification_url` para Suscripciones y la configuración de la cuenta
+están documentados en [premium-payments.md](docs/contracts/premium-payments.md).
+
+Pendientes: homologar entrega/cobro con la cuenta MP real/de prueba; cancelación, reversiones de pagos,
+publicación y consumo de eventos de beneficios. Esta etapa activa y expira cobertura en Billing;
+no modifica ni sincroniza todavía Users/Servers.
+
+La migración `20261105030000_premium_reconciliation` agrega la marca temporal
+`providerUpdatedAt` y metadatos de bloqueo/reintentos. La búsqueda de cuotas usa
+la paginación efectiva de MP sin enviar un `limit` supuesto. El estado remoto se
+sincroniza solo tras verificar contrato/vendedor/usuario y no retrocede por
+respuestas antiguas. Errores permanentes bloquean el trabajo; los transitorios
+tienen backoff y un máximo de ocho intentos, con códigos sanitizados en logs.
+El comando manual recupera scheduling y avisos bloqueados relacionados después
+de una reconciliación exitosa. Ver [validación con la suscripción existente](docs/contracts/premium-payments.md#diagnóstico-y-validación-de-la-suscripción-de-prueba).
 
 ## Consistencia preparada
 
@@ -123,8 +158,7 @@ no se presupone que la idempotencia de otras APIs de pagos alcance a POST /preap
 
 El repositorio de idempotencia persiste solo respuestas terminadas, atómicamente con los efectos del dominio.
 La clave se limita por actor y operación; el hash corresponderá al input validado y canonizado. No se eligió
-un TTL: una limpieza arbitraria podría permitir repetir una operación monetaria. Falta implementar la
-orquestación de pagos y procesamiento deduplicado de webhooks. El inicio de suscripciones ya implementa
+un TTL: una limpieza arbitraria podría permitir repetir una operación monetaria. El inicio de suscripciones implementa
 reservas durables, claves/hash canónicos y protección contra concurrentes. No se promete exactamente una vez.
 
 La outbox guarda eventos; no hay relay ni conexión RabbitMQ activos. La interfaz de publicación prevé
@@ -136,8 +170,8 @@ se deben acordar sus contratos, implementar relay, retries/DLQ y consumidores id
 Las rutas operativas son públicas; las de usuario obtienen identidad
 mediante Gateway. `getUserId` valida UUID, pero no autentica JWT. Gateway debe eliminar headers suministrados
 por el cliente e inyectar `x-user-id`, y Billing debe permanecer en red privada.
-Los webhooks futuros usarán la autenticación oficial aplicable al tópico MP (sin asumir que firma el JSON crudo)
-y no usarán esa identidad Gateway.
+El receptor de notificaciones no usa la identidad Gateway. Webhooks valida el manifest HMAC oficial;
+IPN usa un callback token propio y verifica los hechos por API, sin atribuir una firma inexistente a MP.
 No se registran headers, bodies, connection strings ni errores crudos de drivers/proveedores.
 
 ## Verificaciones
@@ -162,11 +196,13 @@ No monta volúmenes persistentes ni usa bases existentes. Si falta Docker, falla
 
 Las pruebas verifican migración desde cero, deploy repetido, ausencia de drift detectado por Prisma,
 conexión/autenticación, PK/UUID/JSON/CHECKs por SQL directo, atomicidad de outbox/idempotencia y estados
-/livez-/readyz con schema ausente y bloqueo real de PostgreSQL. No prueban pagos ni garantías externas de
-idempotencia. Las restricciones CHECK no se comparan completamente por Prisma: se validan además con SQL.
+/livez-/readyz con schema ausente y bloqueo real de PostgreSQL. Las restricciones CHECK no se comparan
+completamente por Prisma: se validan además con SQL.
 Los tests de contratación agregan concurrencia, replays, respuestas perdidas, conciliación positiva/negativa,
 falla de confirmación local, catálogo y upgrade desde la migración anterior con datos preexistentes.
-El adaptador se prueba con transporte HTTP simulado, sin crear suscripciones reales en Mercado Pago.
+Las pruebas de cobros incluyen duplicados concurrentes, orden de eventos, períodos, rollback,
+leases recuperables, pérdida de notificaciones, fallos de proveedor y aislamiento del listener público.
+Los adaptadores se prueban con transporte HTTP simulado, sin crear ni cobrar suscripciones reales en MP.
 
 ## Docker
 

@@ -5,23 +5,24 @@ import {
   type SubscriptionTerms,
 } from './subscription-provider.js';
 
-const object = (value: unknown): Record<string, unknown> => {
+export const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new SubscriptionProviderError('UNKNOWN');
+    throw new SubscriptionProviderError('UNKNOWN', 'MP_INVALID_RESPONSE', false);
   return value as Record<string, unknown>;
 };
 
-const identifier = (value: unknown): string => {
+export const identifier = (value: unknown): string => {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
   if (typeof value !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(value))
-    throw new SubscriptionProviderError('UNKNOWN');
+    throw new SubscriptionProviderError('UNKNOWN', 'MP_INVALID_RESPONSE', false);
   return value;
 };
 
-const minorUnits = (value: unknown): bigint => {
+export const minorUnits = (value: unknown): bigint => {
   if (typeof value !== 'number' && typeof value !== 'string')
-    throw new SubscriptionProviderError('UNKNOWN');
+    throw new SubscriptionProviderError('UNKNOWN', 'MP_INVALID_RESPONSE', false);
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value));
-  if (!match?.[1]) throw new SubscriptionProviderError('UNKNOWN');
+  if (!match?.[1]) throw new SubscriptionProviderError('UNKNOWN', 'MP_INVALID_RESPONSE', false);
   return BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
 };
 
@@ -80,7 +81,7 @@ export class MercadoPagoProvider implements SubscriptionProvider {
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
-  private async request(path: string, body?: unknown): Promise<unknown> {
+  protected async request(path: string, body?: unknown): Promise<unknown> {
     try {
       const response = await this.fetcher(`https://api.mercadopago.com${path}`, {
         method: body === undefined ? 'GET' : 'POST',
@@ -96,14 +97,42 @@ export class MercadoPagoProvider implements SubscriptionProvider {
         // Only explicit validation/auth rejections allow a future NEW attempt.
         // Do not parse/log provider error bodies (they may contain payer information).
         await response.body?.cancel();
+        const status = response.status;
+        const retryable = status === 408 || status === 429 || status >= 500;
+        const code =
+          status === 429
+            ? 'MP_RATE_LIMITED'
+            : status === 408
+              ? 'MP_TIMEOUT'
+              : status >= 500
+                ? 'MP_UNAVAILABLE'
+                : [400, 422].includes(status)
+                  ? 'MP_INVALID_REQUEST'
+                  : [401, 403].includes(status)
+                    ? 'MP_AUTHORIZATION_FAILED'
+                    : status === 404
+                      ? 'MP_RESOURCE_NOT_FOUND'
+                      : 'MP_REQUEST_REJECTED';
         throw new SubscriptionProviderError(
-          [400, 401, 403, 404, 422].includes(response.status) ? 'REJECTED' : 'UNKNOWN',
+          // A permanent read failure does not prove a POST had no external
+          // effect. Keep stage 1's conservative fence for ambiguous responses.
+          [400, 401, 403, 404, 422].includes(status) ? 'REJECTED' : 'UNKNOWN',
+          code,
+          retryable,
+          status,
         );
       }
       return await response.json();
     } catch (error) {
       if (error instanceof SubscriptionProviderError) throw error;
-      throw new SubscriptionProviderError('UNKNOWN');
+      if (error instanceof SyntaxError)
+        throw new SubscriptionProviderError('UNKNOWN', 'MP_INVALID_RESPONSE', false);
+      const timeout = error instanceof Error && ['TimeoutError', 'AbortError'].includes(error.name);
+      throw new SubscriptionProviderError(
+        'UNKNOWN',
+        timeout ? 'MP_TIMEOUT' : 'MP_NETWORK_ERROR',
+        true,
+      );
     }
   }
 

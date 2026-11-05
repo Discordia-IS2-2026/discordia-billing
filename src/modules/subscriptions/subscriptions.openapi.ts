@@ -52,7 +52,7 @@ const subscription = {
       type: 'string',
       enum: Object.values(PremiumSubscriptionStatus),
       description:
-        'This stage never activates Premium; authorized provider status remains locally PENDING',
+        'Checkout/authorization stays PENDING. ACTIVE records a paid subscription, but current benefits require dated paid coverage from GET /billing/me/premium/benefits.',
     },
     providerStatus: { type: 'string', nullable: true },
     checkoutUrl: { type: 'string', nullable: true, format: 'uri' },

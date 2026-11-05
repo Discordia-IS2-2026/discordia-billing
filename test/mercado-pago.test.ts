@@ -64,6 +64,7 @@ test('HTTP failures are sanitized, distinguish rejection from uncertainty and ne
     [400, 'REJECTED'],
     [401, 'REJECTED'],
     [403, 'REJECTED'],
+    [409, 'UNKNOWN'],
     [429, 'UNKNOWN'],
     [500, 'UNKNOWN'],
   ] as const) {

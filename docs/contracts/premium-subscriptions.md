@@ -113,26 +113,21 @@ de external_reference, verificadas otra vez mediante GET /preapproval/:id. Cero 
 coincidencias, una página incompleta o errores conservan el bloqueo: nunca prueban ausencia remota.
 Con ID explícito se consulta MP y se exige la misma referencia y condiciones; conocer un ID no basta
 para vincularlo. La recuperación positiva guarda PENDING y la respuesta original, sin habilitar Premium.
-No se implementó aún un scheduler de reconciliación ni una operación para liberar reservas huérfanas.
+La etapa 2 agrega scheduling de reconciliación de cobros y de reservas pendientes de más de dos minutos;
+no libera reservas huérfanas ni crea nuevamente contratos inciertos.
 
-## Contratos preparados para la siguiente etapa (no expuestos)
+## Etapa 2 y contratos pendientes
 
-- Webhooks: ruta propuesta POST /billing/webhooks/mercadopago, autenticada según el mecanismo oficial
-  aplicable al tópico. Topics esperados: subscription_preapproval, subscription_authorized_payment y
-  payment según la confirmación de cobro utilizada. La notificación es un aviso para consultar la API;
-  no se concede acceso por el body, por una redirección ni por status authorized. Se deberá implementar
-  la validación oficial de firma/campos cuando corresponda al tópico (no asumir una firma del JSON crudo),
-  deduplicación persistida y protección de replays/eventos fuera de orden.
-- Confirmación de pago normalizada: localSubscriptionId, providerSubscriptionId, providerPaymentId,
-  amountMinor, currency, paidAt y período cubierto, todos obtenidos/verificados por backend. El ID de pago
-  debe ser único antes de conceder beneficios en una transacción con outbox. Faltan modelo de pagos,
-  comprobación de cobro aprobado, reglas de período y publicación del evento de beneficios acordado.
-- Renovaciones: verificar cada cobro, registrar su ID una sola vez y extender el período confirmado,
-  sin usar next_payment_date como prueba de pago. Faltan política de gracia, mora, reintentos y reembolsos.
+- Notificaciones, pagos y períodos: implementados en [premium-payments.md](premium-payments.md).
+  Incluye los modos de autenticación diferenciados para Webhooks/IPN, API como fuente de verdad,
+  deduplicación, transacciones y reconciliación. Falta acordar/publicar el evento de beneficios.
+- Renovaciones: cada cuota aprobada genera un período único de su ciclo programado, sin usar
+  `next_payment_date` como prueba de pago. No hay período de gracia. Reembolsos posteriores y mora
+  requieren reglas e implementación de una etapa futura.
 - Cancelación: ruta propuesta POST /billing/me/premium/subscription/cancel con Idempotency-Key y ownership
   del actor. Se deben acordar cancelación inmediata vs fin de período, sincronizar MP y conservar derechos
   ya pagados según esa decisión. Los estados terminales están reservados, no se exponen mutaciones todavía.
 
-Hasta implementar verificación de pagos, renovaciones/cancelación y beneficios de SCRUM-92, no se debe
-ofrecer esta integración como un servicio Premium activable de extremo a extremo. Tampoco se debe liberar
+Hasta validar entrega/cobro reales, cancelación y propagación de beneficios de SCRUM-92, no se debe
+ofrecer esta integración como un servicio Premium completo entre microservicios. Tampoco se debe liberar
 por tiempo un checkout abandonado sin verificar su estado en MP: podría haber sido autorizado después.

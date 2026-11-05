@@ -1,0 +1,305 @@
+# Premium: notificaciones, cobros y períodos
+
+## Contrato y límite de confianza
+
+`POST /billing/webhooks/mercadopago` no requiere JWT. El listener dedicado
+`4061` expone **solamente** ese endpoint. El resto de Billing sigue siendo
+privado detrás del Gateway (o local para pruebas); `x-user-id` no autentica
+clientes públicos. No publicar el puerto 4060 mediante ngrok.
+
+El receptor valida autenticación, limita JSON a 16 KiB, valida topic/ID y
+registra el aviso en PostgreSQL antes de responder `200 {"received":true}`.
+El 200 confirma recepción durable, **no** un pago ni Premium.
+Una caída de PostgreSQL responde 500 para que el proveedor reintente.
+No hay llamadas externas antes del ACK.
+
+Formatos admitidos:
+
+```http
+POST /billing/webhooks/mercadopago?data.id=123456
+x-signature: ts=...,v1=...
+x-request-id: ...
+Content-Type: application/json
+
+{"type":"subscription_authorized_payment","data":{"id":"123456"}}
+```
+
+```http
+POST /billing/webhooks/mercadopago?token=CALLBACK_SECRET&topic=payment&id=987654
+```
+
+Topics: `subscription_preapproval`, `subscription_authorized_payment`, `payment`.
+Otros productos se ignoran después de autenticar; no se descargan URLs recibidas.
+Los IDs de query y body no pueden contradecirse. No se almacenan cuerpos con PII,
+tarjetas, tokens ni supuestos importes/estados de pago del aviso.
+
+## Documentación oficial y configuración de Suscripciones
+
+Consulta realizada el 2026-11-05:
+
+- [Webhooks específicos de Suscripciones](https://www.mercadopago.com.ar/developers/es/docs/subscriptions/additional-content/your-integrations/notifications/webhooks): enumera
+  los topics anteriores y la firma HMAC. También advierte que la configuración
+  desde «Tus integraciones» no está disponible para Suscripciones y remite a la
+  configuración durante creación de pagos. No asumir que las instrucciones de
+  Checkout Pro se aplican a `POST /preapproval`.
+- [IPN de Suscripciones](https://www.mercadopago.com.ar/developers/es/docs/subscriptions/additional-content/your-integrations/notifications/ipn):
+  describe configuración de IPN desde la aplicación, incluye `payment` para
+  Suscripciones y declara que IPN **no** permite verificar la clave Webhooks,
+  aunque llegue `x-signature`. IPN será discontinuado.
+- El `notification_url` documentado en esa página se refiere a pagos,
+  preferencias y órdenes. Los ejemplos usan `/v1/payments`, no `/preapproval`.
+  [El tipo oficial PreApprovalRequest del SDK Node](https://github.com/mercadopago/sdk-nodejs/blob/master/src/clients/preApproval/commonTypes.ts)
+  tampoco declara `notification_url`. Billing **no lo inyecta** en la creación
+  de suscripciones ni da por probado que configure las cuotas recurrentes.
+
+La documentación pública tiene esta ambigüedad. Elegir explícitamente el modo
+que efectivamente entregue la cuenta utilizada y verificar una cuota de prueba
+completa. El simulador de Webhooks no demuestra entrega real de Suscripciones.
+Si la cuenta no permite configurar la entrega, solicitar confirmación a MP;
+la reconciliación automática/manual funciona sin depender de la entrega.
+No se declara homologada una integración real a partir de fixtures.
+
+### Modos de autenticación
+
+- `MERCADOPAGO_NOTIFICATIONS_MODE=webhook`: requiere la clave Webhooks en
+  `MERCADOPAGO_NOTIFICATIONS_SECRET`. Valida HMAC-SHA256 oficial sobre
+  `id:<data.id en minúsculas>;request-id:<x-request-id>;ts:<ts>;`, en tiempo
+  constante, y tolerancia de reloj de cinco minutos. Admite ts en segundos o
+  milisegundos. No firma el JSON completo. IDs query/body deben coincidir.
+  Una firma ausente, vieja o incorrecta devuelve 401; **nunca** cambia a IPN.
+- `MERCADOPAGO_NOTIFICATIONS_MODE=ipn`: requiere un secreto propio aleatorio
+  de al menos 32 caracteres en `?token=...`, comparado en tiempo constante.
+  Esto es una capacidad secreta del callback, **no una firma de Mercado Pago
+  ni prueba criptográfica de su origen**. Los avisos son indicios no confiables;
+  la autenticidad de los hechos financieros se verifica consultando API con el
+  access token vendedor. No usar aquí la clave Webhooks creyendo que valida IPN.
+
+Los dos modos verifican cada pago contra la API. No registrar la URL completa
+del callback, query secrets ni headers. Considerar también los logs del proxy
+y el inspector local de ngrok al usar el modo IPN.
+
+## Desarrollo con ngrok
+
+1. Migrar/levantar Billing y su PostgreSQL independiente:
+   `docker compose --profile app up -d --build` (sin borrar volúmenes).
+2. En `.env` configurar access token/back URL existentes y:
+
+   ```dotenv
+   MERCADOPAGO_NOTIFICATIONS_MODE=ipn
+   MERCADOPAGO_NOTIFICATIONS_SECRET=<secreto-local-aleatorio-minimo-32-caracteres>
+   MERCADOPAGO_COLLECTOR_ID=<id-de-la-cuenta-vendedora>
+   MERCADOPAGO_LIVE_MODE=false
+   NOTIFICATIONS_PORT=4061
+   ```
+
+   Generar el secreto, por ejemplo, con `openssl rand -hex 32`. Para entregas
+   Webhooks firmadas usar `webhook` y su clave oficial. `live_mode` debe coincidir
+   con los pagos reales de la cuenta de prueba; no se deduce de `NODE_ENV` ni
+   del nombre del token. Docker mantiene 4061 internamente y publica loopback.
+
+3. Reiniciar/recrear Billing después de cambiar `.env`.
+4. Ejecutar `ngrok http 4061`.
+5. Usar el HTTPS asignado:
+   `https://<tunel>.ngrok-free.app/billing/webhooks/mercadopago`.
+   En modo IPN agregar `?token=<secreto>` a la URL configurada en las
+   notificaciones IPN de la cuenta/aplicación, topic Pagos; se puede añadir
+   `&source_news=ipn` según la documentación oficial.
+   **No agregar a ciegas un `notification_url` a `/preapproval`.** En modo
+   Webhooks configurar la entrega admitida por esa cuenta y comprobar firma
+   y topics reales. Si ngrok cambia de dominio, actualizar la configuración MP.
+6. Completar un checkout de prueba y comprobar aviso, cobro verificado y
+   `GET /billing/me/premium/benefits`. No activar por la redirección de checkout.
+
+La API privada/Swagger continúa en `http://localhost:4060/docs`. El listener
+4061 devuelve 404 para `/docs`, planes y cualquier otra ruta privada.
+
+## Verificación del cobro
+
+Un `subscription_authorized_payment` identifica una **cuota/factura**, no un
+pago de `/v1/payments`. El worker sigue la cadena:
+
+1. `GET /authorized_payments/:id`: suscripción, importe, moneda, fecha de débito
+   del ciclo e ID de pago.
+2. `GET /preapproval/:id`: UUID local en `external_reference`, vendedor,
+   importe, moneda, periodicidad y ausencia de plan externo asociado.
+3. Buscar la suscripción local y verificar los términos inmutables y su ID MP.
+   Si el aviso ganó la carrera a la confirmación del checkout, reutilizar la
+   reconciliación de etapa 1; no asociar por email ni crear otro contrato.
+4. `GET /v1/payments/:id`: exigir `approved`, `captured=true`, fecha de
+   aprobación, importe/moneda exactos, reembolso cero, collector vendedor y
+   `live_mode` configurados. Si el pago incluye `external_reference`, también
+   debe coincidir. La relación factura-pago es obligatoria aun si este último
+   no copia la referencia externa.
+5. Transacción serializable: guardar `PremiumPayment`, su `PremiumPeriod` y
+   el estado local pagado. Índices únicos por pago y por factura, y un período
+   único por pago. La autorización de una suscripción no produce estos registros.
+
+No se confía en `payment.status` de la factura ni en el body del aviso.
+Fallos de red, datos malformados, diferencias de términos/cuenta o errores de DB
+no conceden beneficios. No se hacen POST externos en callbacks reintentables.
+
+Referencias: [consultar cuota](https://www.mercadopago.com.ar/developers/es/reference/online-payments/subscriptions/get-authorized-payment/get),
+[buscar cuotas](https://www.mercadopago.com.ar/developers/es/reference/online-payments/subscriptions/authorized-payment-search/get).
+
+## Períodos y consulta de beneficios
+
+Cada pago confirmado cubre el ciclo `[debit_date, debit_date + periodicidad)`
+de su factura, UTC. Meses: suma calendario con ajuste de fin de mes. Días:
+suma de días UTC. No apilar períodos desde la llegada de Webhooks; eso daría
+resultados diferentes ante retrasos y eventos fuera de orden. Un cobro tardío
+cubre su ciclo programado, no un mes adicional desde su notificación.
+No hay período de gracia ni prorrateo en esta etapa.
+
+`GET /billing/me/premium/benefits` requiere identidad autenticada del Gateway:
+
+```json
+{ "data": { "active": true, "validUntil": "2027-02-01T00:00:00.000Z" } }
+```
+
+Sin cobertura actual: `{"data":{"active":false,"validUntil":null}}`.
+La respuesta calcula cobertura de períodos confirmados; une tramos contiguos
+sin atravesar huecos. Expira correctamente incluso si el worker está detenido.
+`PremiumSubscription.status=ACTIVE` registra que hubo un pago: **no** es una
+autorización perpetua. Se conserva el contrato abierto para no crear otra
+suscripción remota cobrable cuando una renovación se retrasa. Cancelación y
+sus efectos sobre nuevas contrataciones quedan fuera de esta etapa.
+
+## Duplicados, concurrencia y recuperación
+
+- `MercadoPagoNotification` coalesce por `(topic, resourceId)` y guarda primera/
+  última recepción, número de avisos, generación procesada, intentos y error
+  estable. No es un archivo de cuerpos crudos ni un registro por HTTP request.
+  Una entrega nueva aumenta la generación: el mismo recurso puede cambiar de
+  pendiente a aprobado. Deduplicarlo para siempre perdería ese cambio.
+- Claims con `FOR UPDATE SKIP LOCKED`, lease de dos minutos y token de fencing.
+  Dos instancias no trabajan el mismo claim vigente. Un proceso muerto libera
+  el trabajo por expiración; una finalización vieja no confirma un claim nuevo.
+- Pago y período se confirman juntos. El ACK interno del inbox puede quedar
+  pendiente si el proceso cae después: reprocesar consulta de nuevo, pero las
+  claves únicas y el bloqueo transaccional por suscripción evitan otro período.
+- Los errores permanentes de parámetros, autenticación o contrato bloquean la
+  generación afectada, conservando el aviso y su código. Timeouts, errores de red,
+  429 y 5xx reintentan con backoff hasta quince minutos y un presupuesto de ocho
+  intentos por trabajo. Agotado el presupuesto, requieren recuperación explícita.
+  Un aviso nuevo genera trabajo nuevo y puede revalidar el recurso actualizado.
+  El worker se despierta cada diez segundos, procesa hasta cinco avisos y
+  reclama hasta tres suscripciones por vuelta. No solapa sus propias vueltas.
+- Cada suscripción se reclama para reconciliación a lo sumo una vez por quince
+  minutos después de un recorrido exitoso. Ante errores transitorios se aplica
+  el mismo backoff/presupuesto, persistido como `paymentReconcileAttempts`.
+  `paymentReconcileBlocked` detiene fallos permanentes o agotados y
+  `paymentReconcileErrorCode` conserva la causa. Un token evita que un worker
+  viejo bloquee una recuperación manual o un claim más reciente.
+  La cola puede añadir demora bajo carga: no es un SLA de 15 minutos.
+  Los intentos de checkout sin ID se revisan tras dos minutos, reutilizando
+  recuperación de etapa 1. Un resultado externo incierto nunca permite otro POST.
+- La búsqueda de cuotas pagina en MP y vuelve a consultar cada factura. El
+  request no fija `limit`: utiliza el tamaño efectivo de `paging.limit` y el
+  offset validado de cada respuesta. No asumir límites de otras APIs de MP:
+  en la prueba real, `limit=50` y `limit=20` devolvieron 400 y el default fue 12.
+  Una página incompleta o repetida no se declara reconciliada silenciosamente.
+  El
+  recorrido se limita a 10000 resultados y falla explícitamente si requiere
+  más, sin afirmar una reconciliación completa. Un cambio de paginación puede
+  requerir la siguiente pasada; la idempotencia permite repetirla.
+
+Reconciliación manual operativa (no endpoint público de soporte):
+
+```bash
+npm run premium:reconcile -- <UUID-local-de-PremiumSubscription>
+# Dentro del contenedor ya compilado:
+docker compose exec billing node dist/reconcile-premium.js <UUID-local>
+```
+
+No recibe un userId arbitrario ni un estado aprobado proporcionado por cliente.
+También sirve si se perdieron todas las notificaciones. La reconciliación
+automática usa la misma función, con scheduling persistido en PostgreSQL.
+Tras una reconciliación manual exitosa se restablece el scheduling de la
+suscripción y se habilita reprocesar avisos bloqueados relacionados con su
+contrato y sus pagos/cuotas ya verificados. No se reactivan avisos ajenos.
+
+## Sincronización del estado remoto
+
+La migración aditiva `20261105030000_premium_reconciliation` agrega
+`providerUpdatedAt` y metadatos de recuperación; no modifica pagos ni períodos
+históricos, ni reescribe migraciones anteriores.
+
+Cada GET de contrato debe incluir `status` y `last_modified`. Antes de sincronizar
+se verifican UUID local, vínculo con la cuenta/usuario local, ID de contrato,
+vendedor y términos comerciales. En transacción serializable se vuelve a
+comprobar el vínculo y se actualizan `providerStatus`/`providerUpdatedAt` únicamente
+si la fecha de MP es más reciente. Una respuesta más vieja se ignora; una
+versión idéntica con el mismo estado es idempotente. Una versión idéntica con
+estados contradictorios produce `MP_STATUS_VERSION_CONFLICT`, sin elegir un
+estado arbitrariamente. No se usa la fecha de llegada del webhook ni un orden
+artificial entre estados: `paused` puede volver a `authorized` con una versión
+posterior. La precisión almacenada es de milisegundos.
+
+La sincronización no concede ni revoca períodos pagados ni altera el estado local
+por sí sola. Un contrato `authorized` sin cobro sigue sin beneficios; un contrato
+`paused` puede conservar cobertura ya pagada. La cancelación sigue fuera de alcance.
+
+## Diagnóstico y validación de la suscripción de prueba
+
+Los logs incluyen `operation`, `code`, `httpStatus` cuando corresponde, `attempt`,
+`outcome` (`blocked`/`retry_scheduled`) y `retryInMs`, junto al ID local del trabajo.
+No incluyen tokens, bodies, URLs, emails ni excepciones crudas.
+
+| Código                                                                        | Tratamiento automático                                                       |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `MP_INVALID_REQUEST`, `MP_AUTHORIZATION_FAILED`, `MP_RESOURCE_NOT_FOUND`      | Bloqueo; corregir configuración/contrato y recuperar explícitamente.         |
+| `MP_INVALID_RESPONSE`, `PAYMENT_TERMS_MISMATCH`, `MP_STATUS_VERSION_CONFLICT` | Bloqueo; revisar el contrato, sin relajar verificaciones.                    |
+| `MP_TIMEOUT`, `MP_NETWORK_ERROR`, `MP_RATE_LIMITED`, `MP_UNAVAILABLE`         | Backoff con máximo de ocho intentos.                                         |
+| `PREMIUM_INTERNAL_ERROR`                                                      | Error no clasificado: log sanitizado y retries acotados, luego intervención. |
+
+Para validar con la suscripción existente, sin crear contratos ni cobros nuevos:
+
+```bash
+docker compose --profile app up -d --build
+docker compose exec billing node dist/reconcile-premium.js 8a4bd714-af07-447f-89dc-ee662aaa5231
+# Repetir el mismo comando para comprobar idempotencia.
+docker compose logs --tail=100 billing
+```
+
+El deploy aplica la migración pendiente sin borrar volúmenes. No ejecutar reset.
+Alternativa desde el host: `npm run prisma:deploy`, regenerar/compilar y reiniciar
+la aplicación antes de usar `npm run premium:reconcile -- <UUID-local>`.
+
+Antes y después, consultar estas sentencias de solo lectura en el PostgreSQL de
+Billing (por ejemplo con `docker compose exec postgres psql -U billing -d discordia_billing`):
+
+```sql
+SELECT "status", "providerStatus", "providerUpdatedAt", "lastReconciledAt",
+       "paymentReconcileBlocked", "paymentReconcileErrorCode"
+FROM "PremiumSubscription"
+WHERE "id" = '8a4bd714-af07-447f-89dc-ee662aaa5231';
+
+SELECT p."id", p."providerPaymentId", p."providerInvoiceId",
+       r."id" AS period_id, r."startsAt", r."endsAt"
+FROM "PremiumPayment" p
+JOIN "PremiumPeriod" r ON r."paymentId" = p."id"
+WHERE p."subscriptionId" = '8a4bd714-af07-447f-89dc-ee662aaa5231';
+
+SELECT "topic", "resourceId", "requestedGeneration", "processedGeneration",
+       "blockedGeneration", "attempts", "lastErrorCode"
+FROM "MercadoPagoNotification"
+WHERE "resourceId" IN ('8dab1795900346059198806a035b6513', '7033630117', '186802476495');
+```
+
+Debe verse el estado remoto actual (`authorized` durante el diagnóstico), una
+marca temporal MP y reconciliación exitosa. Si no hubo nuevos cobros legítimos,
+deben conservarse el pago `186802476495`, la cuota `7033630117` y el mismo período
+05/11/2026 09:01:07 → 05/12/2026 09:01:07 UTC, sin filas adicionales. El worker
+completará los avisos reprocesables; un fallo nuevo debe mostrar un código
+concreto. No modificar el estado o las fechas manualmente para hacer pasar la prueba.
+
+## Alcance pendiente
+
+No se implementan cancelación, refunds/contracargos posteriores, wallets,
+boosts ni propagación de beneficios a otros microservicios. Un reembolso ya
+presente en la verificación inicial impide activar; revertir un período después
+de un reembolso posterior requiere el contrato de reversión de la próxima etapa.
+No se publica un evento público nuevo sin acordar consumidores y su semántica.
+La activación/expiración está disponible en la consulta autoritativa de Billing;
+Outbox sigue preparado para la futura propagación transaccional.
+No presentar esto como acceso Premium ya sincronizado con Users/Servers.

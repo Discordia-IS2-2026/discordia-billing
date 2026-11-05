@@ -30,7 +30,7 @@ Los errores usan application/problem+json con type, title, status, detail, code,
 El 503 de /readyz y /health es un resultado operativo estructurado (status/checks), no un error comercial.
 Todas las respuestas llevan Cache-Control: no-store y x-request-id generado por el servicio.
 
-PostgreSQL es la única dependencia crítica para readiness. Se leen de forma acotada las cuatro tablas,
+PostgreSQL es la única dependencia crítica para readiness. Se leen de forma acotada las tablas de Billing,
 dentro de DATABASE_TIMEOUT_MS. Liveness no llama al probe de base de datos. Mercado Pago es necesario
 para iniciar checkout, pero su disponibilidad no bloquea la lectura del catálogo o estado local.
 La falta de migraciones o un bloqueo impiden admitir tráfico, pero no justifican reiniciar un proceso vivo.
@@ -61,8 +61,15 @@ IdempotencyRecord tiene PK compuesta (actorId, operation, key), SHA-256 del inpu
 terminada. Persistir respuesta/efectos/outbox juntos evita resultados confirmados parcialmente. Un hash
 distinto con la misma clave produce 409 IDEMPOTENCY_KEY_REUSED. Las suscripciones usan además una reserva
 durable CREATING antes de llamar a MP. Una llamada externa incierta se reconcilia por lecturas, sin un nuevo
-POST. La confirmación local y respuesta idempotente se guardan en la misma transacción. No hay deduplicación
-de webhooks, pagos confirmados ni activación de beneficios en esta etapa.
+POST. La confirmación local y respuesta idempotente se guardan en la misma transacción.
+
+La etapa 2 agrega inbox coalescido por recurso MP con generaciones/leases, verificación autoritativa
+de cuotas y pagos, y períodos confirmados atómicamente. La migración 20261105020000_premium_payments
+agrega esas tablas y scheduling de reconciliación sin alterar el historial anterior. Un listener público
+exclusivo admite notificaciones sin exponer las rutas privadas que confían en Gateway. El worker se
+detiene y drena su trabajo antes de cerrar Prisma. La vigencia de beneficios se consulta por fechas;
+no depende de que siga vivo un temporizador. Ver [ADR 0001](adr/0001-premium-payment-verification.md)
+y [contrato de cobros](contracts/premium-payments.md).
 
 El flujo y los contratos de extensión están documentados en [premium-subscriptions.md](contracts/premium-subscriptions.md).
 

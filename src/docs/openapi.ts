@@ -2,6 +2,7 @@ import {
   subscriptionPaths,
   subscriptionSchemas,
 } from '../modules/subscriptions/subscriptions.openapi.js';
+import { premiumPaths } from '../modules/premium/premium.openapi.js';
 
 const healthSchema = {
   type: 'object',
@@ -36,10 +37,11 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Local Premium catalog and hosted subscription checkout. No payment verification, entitlements, wallets or boosts yet. Public authentication belongs to Gateway; Billing accepts only trusted forwarded identity on a private network.',
+      'Premium catalog, hosted subscriptions, durable notifications, verified individual payments and dated benefits. Domain authentication belongs to Gateway on a private network. The public notifications-only listener uses its own explicit authentication. No cancellation, wallets or boosts.',
   },
   paths: {
     ...subscriptionPaths,
+    ...premiumPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',

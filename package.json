@@ -24,6 +24,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "node --import tsx src/seed.ts",
     "subscriptions:reconcile": "node --import tsx src/reconcile-subscription.ts",
+    "premium:reconcile": "node --import tsx src/reconcile-premium.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

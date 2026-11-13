@@ -331,7 +331,141 @@ posterior. La precisión almacenada es de milisegundos.
 
 La sincronización no concede ni revoca períodos pagados ni altera el estado local
 por sí sola. Un contrato `authorized` sin cobro sigue sin beneficios; un contrato
-`paused` puede conservar cobertura ya pagada. La cancelación sigue fuera de alcance.
+`paused` o `cancelled` puede conservar cobertura ya pagada. La cancelación de
+renovación implementada en SCRUM-92 se describe a continuación.
+
+## SCRUM-92: cancelar la renovación desde Discordia
+
+```http
+POST /billing/me/premium/subscription/cancel
+Idempotency-Key: cancel-premium-001
+Content-Type: application/json
+
+{}
+```
+
+Ruta privada autenticada por Gateway. También acepta body ausente. Rechaza
+campos adicionales (`subscriptionId`, `userId`, estados MP, etc.). No se puede
+elegir un contrato ajeno desde el request: el usuario se obtiene de la identidad
+confiable y la suscripción usa el mismo criterio que el GET actual.
+
+### Confirmación y respuestas
+
+La intención se guarda antes de llamar al proveedor. El recorrido habitual es
+GET de contrato, validación de referencia/vendedor/términos, PUT de `cancelled`
+y GET de confirmación. No consulta ni muta `/v1/payments` ni crea períodos.
+
+Respuesta 200, después de confirmar MP y la transacción local:
+
+```json
+{
+  "data": {
+    "subscriptionId": "uuid-local",
+    "renewalStatus": "CANCELED",
+    "cancellation": {
+      "id": "uuid-operacion",
+      "status": "CONFIRMED",
+      "requestedAt": "2026-11-05T10:00:00.000Z",
+      "confirmedAt": "2026-11-05T10:00:01.000Z",
+      "lastErrorCode": null
+    },
+    "premiumActive": true,
+    "validUntil": "2026-12-05T09:01:07.000Z"
+  }
+}
+```
+
+Si ya estaba cancelada, GET lo confirma sin otro PUT. Timeout/red/resultados
+inciertos provocan una consulta inmediata: si comprueba `cancelled`, responde 200. Si no, responde **202**, `cancellation.status=PENDING_VERIFICATION` y
+`renewalStatus=UNKNOWN`. No presentar 202 como cancelación terminada. Tras agotar
+intentos o un bloqueo permanente de verificación de una mutación incierta puede
+exponerse `REVIEW_REQUIRED`, también con 202, nunca un éxito confirmado.
+
+`premiumActive`/`validUntil` son la cobertura pagada vigente del usuario. Se
+conservan al cancelar mientras ese período siga vigente, luego expiran según
+las mismas consultas de beneficios. Un cambio de estado contractual no concede
+ni quita derechos pagados. El `status` local CANCELED no significa Premium vencido.
+
+`GET /billing/me/premium/subscription` agrega `cancellation` (o null) y
+`renewalStatus` (`ENABLED`, `PAUSED`, `CANCELED`, `UNKNOWN`) para consultar el
+progreso sin repetir mutaciones. GET de beneficios sigue siendo autoritativo
+para la vigencia, no el estado del contrato.
+
+Errores Problem Details: 400 body/clave inválidos, 401 identidad ausente, 404
+sin suscripción propia, 409 vínculo externo aún no identificado o contrato
+incompatible, 502 rechazo definitivo de MP/configuración de proveedor, 503 si la
+funcionalidad no está configurada. Si la DB no permite leer/persistir el resultado
+puede responder 500; una intención ya confirmada antes del HTTP externo sigue
+siendo recuperable. Los códigos se registran sanitizados, nunca bodies/tokens.
+
+### Idempotencia y concurrencia
+
+La migración aditiva `20261105040000_premium_cancellation` crea
+`PremiumCancellation` y `PremiumCancellationRequest`, con FK/unique/CHECKs. No
+reescribe migraciones ni modifica pagos/períodos existentes. Unicidad por
+suscripción y por `(userId,key)` evita operaciones paralelas independientes.
+
+La clave queda ligada a la suscripción original aun si se contrata otra después.
+Replays devuelven el estado actual de esa operación y la cobertura actual; no
+se promete igualdad byte a byte de las fechas/beneficios de respuestas viejas.
+Peticiones concurrentes mientras existe un lease reciben 202, sin otro PUT.
+Una nueva clave explícita puede retomar un fallo o revisión; repetir la clave
+fallida no dispara otra mutación. No permitir reintentos automáticos con claves
+nuevas desde el cliente.
+
+La confirmación de MP y la DB no es distribuida. El estado local y la intención
+se confirman juntos. Una caída entre el éxito de MP y el commit se resuelve con
+GET posterior. Los tokens de lease evitan que un worker anterior deshaga el
+estado más reciente; los webhooks verificados respetan `last_modified`.
+
+### Recuperación automática y alertas
+
+Se reutiliza el worker, recuperando hasta tres operaciones por vuelta. Los
+trabajos pendientes sobreviven reinicios y se reclaman con `SKIP LOCKED`; leases
+de cinco minutos recuperan procesos muertos. Cada ejecución consulta MP antes
+de repetir PUT. Backoff exponencial con jitter (hasta quince minutos) y ocho
+intentos intensivos. Después pasa a `REVIEW_REQUIRED`, emite log de error y solo
+consulta por GET cada seis horas. La expiración de Premium no detiene esos GET.
+Un usuario puede retomar explícitamente con una nueva Idempotency-Key.
+
+Un rechazo definitivo inicial termina en FAILED. Un error permanente posterior
+a una mutación incierta requiere revisión: no prueba que aquella haya fallado.
+No hay limpieza automática ni pérdida de la intención. Los jobs existentes de
+conciliación de cobros siguen su política previa, incluida la recuperación de
+renovaciones ya iniciadas antes de cancelar.
+
+### Cómo probar con una suscripción controlada
+
+Actualizar la imagen/migraciones sin resetear volúmenes:
+
+```bash
+docker compose --profile app up -d --build
+```
+
+En localhost, simular la identidad confiable con el **UUID del usuario dueño**
+(no el UUID de la suscripción); no publicar este mecanismo en ngrok:
+
+```bash
+curl -i -X POST http://localhost:4060/billing/me/premium/subscription/cancel \
+  -H 'x-user-id: UUID_DEL_USUARIO_DUENO' \
+  -H 'Idempotency-Key: cancel-premium-test-001' \
+  -H 'Content-Type: application/json' \
+  -d '{}'
+```
+
+Con Gateway, utilizar JWT y dejar que inyecte la identidad. La integración de
+rutas de Gateway se mantiene en su propio repositorio. Repetir la misma petición
+debe referirse a la misma operación. Ante 202, consultar GET actual y logs;
+no crear otra suscripción ni asumir que el timeout significa rechazo.
+
+Usar una suscripción de prueba cuya renovación se quiera detener: este endpoint
+sí cancela en MP. Para observar sin efectos usar `premium:inspect` antes y después,
+comprobando que siguen los mismos IDs/fechas de pagos/períodos y su cobertura.
+No usar `premium:reconcile` como consulta read-only. Un cobro en curso puede
+confirmarse después y producir un período adicional legítimo; no se revierte.
+Las pruebas automatizadas utilizan exclusivamente MP simulado y PostgreSQL temporal.
+
+Decisión completa: [ADR 0002](../adr/0002-synchronous-premium-cancellation.md).
 
 ## Diagnóstico y validación de la suscripción de prueba
 
@@ -389,7 +523,7 @@ concreto. No modificar el estado o las fechas manualmente para hacer pasar la pr
 
 ## Alcance pendiente
 
-No se implementan cancelación, refunds/contracargos posteriores, wallets,
+No se implementan reactivación, refunds/contracargos posteriores, wallets,
 boosts ni propagación de beneficios a otros microservicios. Un reembolso ya
 presente en la verificación inicial impide activar; revertir un período después
 de un reembolso posterior requiere el contrato de reversión de la próxima etapa.

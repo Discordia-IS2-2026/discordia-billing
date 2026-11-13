@@ -8,6 +8,7 @@ import type { RemoteContract } from '../../infra/payments/premium-payment-provid
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import { currentCoverage } from './premium-periods.js';
 import { PremiumProcessingError, retryDelay } from './premium.errors.js';
+import { confirmCancellationIntent } from '../subscriptions/cancellation-state.js';
 
 export type NotificationTopic =
   'payment' | 'subscription_preapproval' | 'subscription_authorized_payment';
@@ -219,6 +220,13 @@ export class PremiumRepository {
       if (row.providerUpdatedAt?.getTime() === contract.updatedAt.getTime()) {
         if (row.providerStatus !== contract.status)
           throw new PremiumProcessingError('MP_STATUS_VERSION_CONFLICT');
+        if (contract.status === 'cancelled') {
+          await tx.premiumSubscription.update({
+            where: { id: row.id },
+            data: { status: 'CANCELED' },
+          });
+          await confirmCancellationIntent(tx, row.id);
+        }
         return;
       }
       await tx.premiumSubscription.update({
@@ -226,8 +234,10 @@ export class PremiumRepository {
         data: {
           providerStatus: contract.status,
           providerUpdatedAt: contract.updatedAt,
+          ...(contract.status === 'cancelled' ? { status: 'CANCELED' } : {}),
         },
       });
+      if (contract.status === 'cancelled') await confirmCancellationIntent(tx, row.id);
     });
   }
 
@@ -276,7 +286,13 @@ export class PremiumRepository {
       // always checks dated periods; an offline worker cannot extend benefits.
       await tx.premiumSubscription.update({
         where: { id: charge.subscriptionId },
-        data: { status: 'ACTIVE', lastErrorCode: null },
+        data: {
+          status:
+            subscription.status === 'CANCELED' || subscription.providerStatus === 'cancelled'
+              ? 'CANCELED'
+              : 'ACTIVE',
+          lastErrorCode: null,
+        },
       });
       return payment;
     });

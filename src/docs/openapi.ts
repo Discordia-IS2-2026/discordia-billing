@@ -3,6 +3,7 @@ import {
   subscriptionSchemas,
 } from '../modules/subscriptions/subscriptions.openapi.js';
 import { premiumPaths } from '../modules/premium/premium.openapi.js';
+import { cancellationPaths } from '../modules/subscriptions/cancellation.openapi.js';
 
 const healthSchema = {
   type: 'object',
@@ -37,11 +38,12 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Premium catalog, hosted subscriptions, durable notifications, verified individual payments and dated benefits. Domain authentication belongs to Gateway on a private network. The public notifications-only listener uses its own explicit authentication. No cancellation, wallets or boosts.',
+      'Premium catalog, hosted subscriptions, renewal cancellation, durable notifications, verified payments and dated benefits. Domain authentication belongs to Gateway on a private network. The public notifications-only listener uses its own explicit authentication. No wallets or boosts.',
   },
   paths: {
     ...subscriptionPaths,
     ...premiumPaths,
+    ...cancellationPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',

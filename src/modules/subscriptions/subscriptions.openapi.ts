@@ -1,4 +1,5 @@
 import { PremiumSubscriptionStatus } from '../../generated/prisma/enums.js';
+import { cancellationSchema, renewalSchema } from './cancellation.openapi.js';
 
 const problem = { $ref: '#/components/responses/Problem' };
 const describedProblem = (description: string) => ({
@@ -62,6 +63,8 @@ const subscription = {
     interval: { type: 'string', enum: ['MONTHS', 'DAYS'] },
     lastErrorCode: { type: 'string', nullable: true },
     createdAt: { type: 'string', format: 'date-time' },
+    cancellation: cancellationSchema,
+    renewalStatus: renewalSchema,
   },
 };
 const response = (description: string) => ({

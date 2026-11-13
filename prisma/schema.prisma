@@ -96,6 +96,7 @@ model PremiumSubscription {
   paymentReconcileErrorCode String?                   @db.VarChar(64)
   paymentReconcileToken     String?                   @db.Uuid
   payments                  PremiumPayment[]
+  cancellation              PremiumCancellation?
 
   @@unique([userId, idempotencyKey])
   @@unique([provider, providerSubscriptionId])
@@ -149,4 +150,43 @@ model PremiumPeriod {
   endsAt    DateTime       @db.Timestamptz(3)
 
   @@index([endsAt, startsAt])
+}
+
+enum PremiumCancellationStatus {
+  PENDING_VERIFICATION
+  CONFIRMED
+  FAILED
+  REVIEW_REQUIRED
+}
+
+model PremiumCancellation {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  subscriptionId     String                       @unique @db.Uuid
+  subscription       PremiumSubscription          @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status             PremiumCancellationStatus    @default(PENDING_VERIFICATION)
+  requestedAt        DateTime                     @default(now()) @db.Timestamptz(3)
+  confirmedAt        DateTime?                    @db.Timestamptz(3)
+  attempts           Int                          @default(0)
+  nextAttemptAt      DateTime                     @default(now()) @db.Timestamptz(3)
+  leaseToken         String?                      @db.Uuid
+  leaseUntil         DateTime?                    @db.Timestamptz(3)
+  lastErrorCode      String?                      @db.VarChar(64)
+  failureStatus      Int?
+  mutationDispatched Boolean                      @default(false)
+  updatedAt          DateTime                     @updatedAt @db.Timestamptz(3)
+  requests           PremiumCancellationRequest[]
+
+  @@index([status, nextAttemptAt, id])
+}
+
+// A key remains bound to its original subscription even if the actor later
+// starts another one. Successful replays report current paid coverage.
+model PremiumCancellationRequest {
+  userId         String              @db.Uuid
+  key            String              @db.VarChar(128)
+  cancellationId String              @db.Uuid
+  cancellation   PremiumCancellation @relation(fields: [cancellationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@id([userId, key])
 }

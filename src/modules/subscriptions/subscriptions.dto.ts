@@ -1,5 +1,10 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { PremiumSubscription, SubscriptionPlan } from '../../generated/prisma/client.js';
+import type {
+  PremiumSubscription,
+  SubscriptionPlan,
+  PremiumCancellation,
+} from '../../generated/prisma/client.js';
+import { cancellationResponse, renewalStatus } from './cancellation.dto.js';
 import { BadRequestError } from '../../http/errors.js';
 
 export const isUuid = (id: string): boolean =>
@@ -45,7 +50,9 @@ export const planResponse = (plan: SubscriptionPlan) => ({
   interval: plan.interval,
 });
 
-export const subscriptionResponse = (row: PremiumSubscription) => ({
+export const subscriptionResponse = (
+  row: PremiumSubscription & { cancellation?: PremiumCancellation | null },
+) => ({
   id: row.id,
   planId: row.planId,
   status: row.status,
@@ -57,6 +64,12 @@ export const subscriptionResponse = (row: PremiumSubscription) => ({
   interval: row.interval,
   lastErrorCode: row.lastErrorCode,
   createdAt: row.createdAt.toISOString(),
+  ...(row.cancellation !== undefined
+    ? {
+        cancellation: cancellationResponse(row.cancellation),
+        renewalStatus: renewalStatus(row.providerStatus, row.cancellation),
+      }
+    : {}),
 });
 
 export interface SubscriptionHttpResult {

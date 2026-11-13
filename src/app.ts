@@ -12,6 +12,11 @@ import {
 } from './modules/premium/notifications.http.js';
 import type { PremiumRepository } from './modules/premium/premium.repository.js';
 import {
+  CancellationController,
+  cancellationPath,
+  type CancellationApi,
+} from './modules/subscriptions/cancellation.controller.js';
+import {
   SubscriptionsController,
   type SubscriptionsApi,
 } from './modules/subscriptions/subscriptions.controller.js';
@@ -23,6 +28,7 @@ export interface AppDependencies {
   subscriptions?: SubscriptionsApi;
   notifications?: NotificationsController;
   premium?: Pick<PremiumRepository, 'benefits'>;
+  cancellations?: CancellationApi;
 }
 
 export const createApp = ({
@@ -32,11 +38,24 @@ export const createApp = ({
   subscriptions,
   notifications,
   premium,
+  cancellations,
 }: AppDependencies) => {
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
+  const cancellationController = cancellations ? new CancellationController(cancellations) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (pathname === cancellationPath) {
+        if (!cancellationController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'CANCELLATION_UNAVAILABLE',
+            'Cancellation is not configured',
+          );
+        await cancellationController.handle(req, res);
+        return;
+      }
       if (pathname === notificationPath && notifications) {
         await notifications.handle(req, res);
         return;

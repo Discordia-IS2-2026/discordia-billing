@@ -23,7 +23,9 @@ export const createDatabase = (config: AppConfig['database']) => {
           (SELECT "providerUpdatedAt" FROM "PremiumSubscription" LIMIT 1) AS "subscriptions",
           (SELECT "blockedGeneration" FROM "MercadoPagoNotification" LIMIT 1) AS "notifications",
           (SELECT "id" FROM "PremiumPayment" LIMIT 1) AS "payments",
-          (SELECT "id" FROM "PremiumPeriod" LIMIT 1) AS "periods"
+          (SELECT "id" FROM "PremiumPeriod" LIMIT 1) AS "periods",
+          (SELECT "id" FROM "PremiumCancellation" LIMIT 1) AS "cancellations",
+          (SELECT "userId" FROM "PremiumCancellationRequest" LIMIT 1) AS "cancellation_requests"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

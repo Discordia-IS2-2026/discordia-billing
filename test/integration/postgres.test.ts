@@ -14,6 +14,7 @@ import { IdempotencyRepository } from '../../src/modules/idempotency/idempotency
 import { OutboxRepository } from '../../src/modules/outbox/outbox.repository.js';
 import { subscriptionTests } from './subscriptions.js';
 import { premiumTests } from './premium.js';
+import { cancellationTests } from './cancellation.js';
 
 test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000 }, async (t) => {
   assert.equal(process.env.BILLING_ISOLATED_POSTGRES, '1', 'Run npm run test:integration');
@@ -77,12 +78,13 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       const history = await pool.query<{ migration_name: string; finished_at: Date }>(
         'SELECT migration_name, finished_at FROM "_prisma_migrations" WHERE rolled_back_at IS NULL',
       );
-      assert.equal(history.rows.length, 4);
+      assert.equal(history.rows.length, 5);
       assert.deepEqual(history.rows.map((row) => row.migration_name).sort(), [
         '20261105000000_infrastructure',
         '20261105010000_premium_checkout',
         '20261105020000_premium_payments',
         '20261105030000_premium_reconciliation',
+        '20261105040000_premium_cancellation',
       ]);
       assert.ok(history.rows.every((row) => row.finished_at));
       assert.match(migrate('migrate', 'deploy'), /No pending migrations/);
@@ -251,4 +253,5 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   });
   await subscriptionTests(t, database.client, url);
   await premiumTests(t, database.client, url);
+  await cancellationTests(t, database.client);
 });

@@ -73,6 +73,12 @@ y [contrato de cobros](contracts/premium-payments.md).
 
 El flujo y los contratos de extensión están documentados en [premium-subscriptions.md](contracts/premium-subscriptions.md).
 
+SCRUM-92: cancelación síncrona de renovación mediante intención durable, GET/PUT/GET
+y confirmación transaccional. El worker recupera solo resultados inciertos de la
+operación, con leases, backoff/jitter y revisión GET-only tras agotar intentos.
+Los beneficios siguen basados en períodos; una renovación tardía no reabre un
+contrato cancelado. Ver [ADR 0002](adr/0002-synchronous-premium-cancellation.md).
+
 ## Integraciones posteriores (sin cambios en otros repositorios en esta etapa)
 
 - Infra: base lógica exclusiva, credenciales, red interna, servicio Docker y RabbitMQ existente.

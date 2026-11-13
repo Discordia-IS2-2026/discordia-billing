@@ -124,10 +124,11 @@ no libera reservas huérfanas ni crea nuevamente contratos inciertos.
 - Renovaciones: cada cuota aprobada genera un período único de su ciclo programado, sin usar
   `next_payment_date` como prueba de pago. No hay período de gracia. Reembolsos posteriores y mora
   requieren reglas e implementación de una etapa futura.
-- Cancelación: ruta propuesta POST /billing/me/premium/subscription/cancel con Idempotency-Key y ownership
-  del actor. Se deben acordar cancelación inmediata vs fin de período, sincronizar MP y conservar derechos
-  ya pagados según esa decisión. Los estados terminales están reservados, no se exponen mutaciones todavía.
+- Cancelación de renovación: implementada en POST /billing/me/premium/subscription/cancel,
+  con Idempotency-Key, ownership del actor, confirmación síncrona y recuperación de resultados inciertos.
+  Se conservan los derechos pagados hasta su vencimiento. GET actual expone `renewalStatus` y
+  `cancellation`; ver [contrato de cancelación](premium-payments.md#scrum-92-cancelar-la-renovación-desde-discordia).
 
-Hasta validar entrega/cobro reales, cancelación y propagación de beneficios de SCRUM-92, no se debe
+Hasta validar los flujos operativos reales y la propagación de beneficios, no se debe
 ofrecer esta integración como un servicio Premium completo entre microservicios. Tampoco se debe liberar
 por tiempo un checkout abandonado sin verificar su estado en MP: podría haber sido autorizado después.

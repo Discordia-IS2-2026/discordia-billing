@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { PremiumSubscription, PrismaClient } from '../../generated/prisma/client.js';
+import type { PremiumSubscription, PrismaClient, Prisma } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import { ConflictError, HttpError } from '../../http/errors.js';
 import { IdempotencyRepository } from '../idempotency/idempotency.repository.js';
@@ -18,6 +18,20 @@ const openStatuses = [
   'PAUSED',
 ] as const;
 
+export const currentSubscription = async (
+  db: Pick<Prisma.TransactionClient, 'premiumSubscription'>,
+  userId: string,
+) =>
+  (await db.premiumSubscription.findFirst({
+    where: { userId, status: { in: [...openStatuses] } },
+    include: { cancellation: true },
+  })) ??
+  db.premiumSubscription.findFirst({
+    where: { userId },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    include: { cancellation: true },
+  });
+
 export interface SubscriptionReservation {
   created: boolean;
   subscription: PremiumSubscription | null;
@@ -35,16 +49,7 @@ export class SubscriptionsRepository {
   }
 
   async current(userId: string) {
-    const open = await this.db.premiumSubscription.findFirst({
-      where: { userId, status: { in: [...openStatuses] } },
-    });
-    return (
-      open ??
-      this.db.premiumSubscription.findFirst({
-        where: { userId },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      })
-    );
+    return currentSubscription(this.db, userId);
   }
 
   find(id: string) {

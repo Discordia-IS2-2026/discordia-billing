@@ -81,10 +81,14 @@ export class MercadoPagoProvider implements SubscriptionProvider {
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
-  protected async request(path: string, body?: unknown): Promise<unknown> {
+  protected async request(
+    path: string,
+    body?: unknown,
+    method = body === undefined ? 'GET' : 'POST',
+  ): Promise<unknown> {
     try {
       const response = await this.fetcher(`https://api.mercadopago.com${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',

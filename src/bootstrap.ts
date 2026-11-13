@@ -16,6 +16,9 @@ import { PremiumWorker } from './modules/premium/premium.worker.js';
 import { NotificationsController, notificationPath } from './modules/premium/notifications.http.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { HttpError } from './http/errors.js';
+import { CancellationRepository } from './modules/subscriptions/cancellation.repository.js';
+import { CancellationService } from './modules/subscriptions/cancellation.service.js';
+import type { CancellationApi } from './modules/subscriptions/cancellation.controller.js';
 
 interface DatabaseResource extends DatabaseProbe {
   close(): Promise<void>;
@@ -26,6 +29,7 @@ export interface BootstrapDependencies {
   database?: DatabaseResource;
   logger?: Logger;
   subscriptions?: SubscriptionsApi;
+  cancellations?: CancellationApi;
 }
 
 // Composition root: owns concrete resources; app.ts knows only injected ports.
@@ -48,11 +52,23 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     premium && config.premium
       ? new NotificationsController(premium, config.premium.authentication)
       : undefined;
+  const cancellationService =
+    database.client && premium && provider && config.premium
+      ? new CancellationService(
+          new CancellationRepository(database.client),
+          provider,
+          premium,
+          config.premium,
+          logger,
+        )
+      : undefined;
   const worker =
     premium && provider && config.premium
       ? new PremiumWorker(
           new PremiumService(premium, provider, config.premium, concreteSubscriptions),
           logger,
+          10000,
+          cancellationService,
         )
       : undefined;
   const server = createApp({
@@ -62,6 +78,7 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     subscriptions,
     notifications,
     premium,
+    cancellations: dependencies.cancellations ?? cancellationService,
   });
   // Only expose this listener through ngrok. The private application trusts
   // Gateway identity headers and must NOT be published as an unauthenticated API.

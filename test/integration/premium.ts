@@ -169,6 +169,20 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
           ).rows,
           [{ blockedGeneration: 0, attempts: 5 }],
         );
+        await client.query(migration('20261105040000_premium_cancellation'));
+        assert.deepEqual(
+          (await client.query('SELECT * FROM "PremiumPayment"')).rows,
+          originalPayments,
+        );
+        assert.deepEqual(
+          (await client.query('SELECT * FROM "PremiumPeriod"')).rows,
+          originalPeriods,
+        );
+        assert.equal(
+          (await client.query<{ count: string }>('SELECT COUNT(*) FROM "PremiumCancellation"'))
+            .rows[0]?.count,
+          '0',
+        );
         assert.equal(
           (await client.query<{ count: string }>('SELECT COUNT(*) FROM "PremiumPeriod"')).rows[0]
             ?.count,

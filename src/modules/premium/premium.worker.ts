@@ -10,9 +10,11 @@ export class PremiumWorker {
     private readonly service: PremiumService,
     private readonly logger: Logger,
     private readonly intervalMs = 10000,
+    private readonly cancellations?: { tick(): Promise<void> },
   ) {}
 
   async tick() {
+    await this.cancellations?.tick();
     for (let i = 0; i < 5; i++) {
       const notification = await this.service.repository.claim();
       if (!notification) break;

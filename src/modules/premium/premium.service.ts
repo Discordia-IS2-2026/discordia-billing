@@ -11,6 +11,7 @@ import type {
 import { periodEnd } from './premium-periods.js';
 import { PremiumProcessingError } from './premium.errors.js';
 import { providerInvoices } from './premium-invoices.js';
+import { assertContractTerms } from './premium-contract.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,14 +33,7 @@ export class PremiumService {
       where: { id: contract.externalReference },
     });
     if (!local) throw new PremiumProcessingError('UNRELATED_SUBSCRIPTION');
-    if (
-      contract.collectorId !== this.account.collectorId ||
-      contract.amountMinor !== local.amountMinor ||
-      contract.currency !== local.currency ||
-      contract.frequency !== local.frequency ||
-      contract.interval !== local.interval
-    )
-      throw new PremiumProcessingError('PAYMENT_TERMS_MISMATCH');
+    assertContractTerms(local, contract, this.account.collectorId);
     // A webhook may beat the checkout confirmation commit. Reuse stage 1's
     // recovery, including exact reference/terms validation, before attaching money.
     if (

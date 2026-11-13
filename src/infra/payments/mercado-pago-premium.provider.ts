@@ -34,11 +34,21 @@ const invoice = (raw: unknown): RemoteInvoice => {
   };
 };
 
-// Authoritative reads only. No card handling and no payment creation here.
+// Subscription operations and authoritative reads; no card handling or payment creation.
 export class MercadoPagoPremiumProvider
   extends MercadoPagoProvider
   implements PremiumPaymentProvider
 {
+  async cancelSubscription(id: string): Promise<void> {
+    // Cancel future subscription charges, never a /v1/payments payment.
+    // A successful PUT is followed by an authoritative GET by the service.
+    await this.request(
+      `/preapproval/${encodeURIComponent(identifier(id))}`,
+      { status: 'cancelled' },
+      'PUT',
+    );
+  }
+
   async getContract(id: string) {
     const row = object(await this.request(`/preapproval/${encodeURIComponent(identifier(id))}`));
     const recurring = object(row.auto_recurring);

@@ -48,6 +48,7 @@ test('HTTP exposes health/docs, reports database failure and preserves Problem D
   assert.deepEqual(Object.keys(contract.paths).sort(), [
     '/billing/me/premium/benefits',
     '/billing/me/premium/subscription',
+    '/billing/me/premium/subscription/cancel',
     '/billing/me/premium/subscriptions',
     '/billing/plans',
     '/billing/webhooks/mercadopago',

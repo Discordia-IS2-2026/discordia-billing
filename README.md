@@ -119,6 +119,9 @@ períodos confirmados y scheduling de reconciliación. No altera migraciones ya 
   Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
 - `GET /billing/me/premium/benefits`: privado/autenticado; `{data:{active,validUntil}}` según períodos
   confirmados y fecha actual. Un contrato autorizado por sí solo no concede Premium.
+- `POST /billing/me/premium/subscription/cancel`: autenticado, con Idempotency-Key;
+  cancela la renovación síncronamente con MP y conserva períodos pagados. Devuelve 200
+  confirmado o 202 pendiente de verificación; el worker recupera resultados inciertos.
 - `npm run premium:reconcile -- <UUID-local>`: recuperar cobros perdidos desde API sin crear otro checkout.
   El worker usa la misma verificación para renovaciones, con scheduling persistido y retries.
 - `npm run premium:inspect -- <UUID-local>`: diagnóstico JSON de datos locales y MP,
@@ -135,9 +138,17 @@ no publicar 4060, que confía en identidad Gateway. Para IPN agregar el callback
 Los detalles, la ambigüedad de `notification_url` para Suscripciones y la configuración de la cuenta
 están documentados en [premium-payments.md](docs/contracts/premium-payments.md).
 
-Pendientes: homologar entrega/cobro con la cuenta MP real/de prueba; cancelación, reversiones de pagos,
+Pendientes: homologar los flujos operativos con la cuenta MP real/de prueba; reversiones de pagos,
 publicación y consumo de eventos de beneficios. Esta etapa activa y expira cobertura en Billing;
 no modifica ni sincroniza todavía Users/Servers.
+
+SCRUM-92 agrega la migración `20261105040000_premium_cancellation`: intenciones
+durables por suscripción, claves por usuario, leases y recuperación con jitter.
+Los jobs no dependen de que continúe vigente la cobertura. GET de suscripción
+actual muestra `renewalStatus` y `cancellation`, separados de los beneficios.
+La confirmación no cancela/refunde cobros iniciados ni elimina pagos o períodos.
+Ver [contrato y prueba del endpoint](docs/contracts/premium-payments.md#scrum-92-cancelar-la-renovación-desde-discordia)
+y [ADR 0002](docs/adr/0002-synchronous-premium-cancellation.md).
 
 La migración `20261105030000_premium_reconciliation` agrega la marca temporal
 `providerUpdatedAt` y metadatos de bloqueo/reintentos. La búsqueda de cuotas usa

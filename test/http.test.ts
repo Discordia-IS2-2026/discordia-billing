@@ -51,6 +51,8 @@ test('HTTP exposes health/docs, reports database failure and preserves Problem D
     '/billing/me/premium/subscription/cancel',
     '/billing/me/premium/subscriptions',
     '/billing/plans',
+    '/billing/users/premium-badges',
+    '/billing/users/{userId}/premium-badge',
     '/billing/webhooks/mercadopago',
     '/docs',
     '/health',

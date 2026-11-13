@@ -306,4 +306,27 @@ export class PremiumRepository {
     });
     return currentCoverage(periods, now);
   }
+
+  /** One PostgreSQL read for the whole batch; never resolve each user separately. */
+  async badges(userIds: string[], now = new Date()) {
+    const periods = await this.db.premiumPeriod.findMany({
+      where: { endsAt: { gt: now }, payment: { subscription: { userId: { in: userIds } } } },
+      select: {
+        startsAt: true,
+        endsAt: true,
+        payment: { select: { subscription: { select: { userId: true } } } },
+      },
+    });
+    const grouped = new Map<string, { startsAt: Date; endsAt: Date }[]>();
+    for (const period of periods) {
+      const id = period.payment.subscription.userId.toLowerCase();
+      const rows = grouped.get(id) ?? [];
+      rows.push(period);
+      grouped.set(id, rows);
+    }
+    return userIds.map((userId) => ({
+      userId,
+      premium: currentCoverage(grouped.get(userId.toLowerCase()) ?? [], now).active,
+    }));
+  }
 }

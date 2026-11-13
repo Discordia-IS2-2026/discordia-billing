@@ -117,6 +117,12 @@ períodos confirmados y scheduling de reconciliación. No altera migraciones ya 
 
 - `POST /billing/webhooks/mercadopago`: público, sin JWT, autenticación explícita según Webhooks/IPN.
   Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
+- `POST /billing/users/premium-badges`: consulta de solo lectura de 1–100 UUIDs
+  distintos en `{userIds}`; una lectura PostgreSQL para todas las insignias,
+  sin Mercado Pago, mutaciones ni migraciones. Retorna `{data:[{userId,premium}]}`.
+- `GET /billing/users/:userId/premium-badge`: autenticado por Gateway; devuelve únicamente
+  `{data:{userId,premium}}` desde cobertura pagada. No consulta MP ni modifica datos;
+  un UUID sin cobertura devuelve `false`. Ver [contrato de insignia pública](docs/contracts/premium-payments.md#insignia-pública-de-cobertura).
 - `GET /billing/me/premium/benefits`: privado/autenticado; `{data:{active,validUntil}}` según períodos
   confirmados y fecha actual. Un contrato autorizado por sí solo no concede Premium.
 - `POST /billing/me/premium/subscription/cancel`: autenticado, con Idempotency-Key;

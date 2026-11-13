@@ -1,6 +1,113 @@
 const problem = { $ref: '#/components/responses/Problem' };
 
 export const premiumPaths = {
+  '/billing/users/premium-badges': {
+    post: {
+      operationId: 'queryPublicPremiumBadges',
+      summary: 'Read public Premium badges in one batch',
+      description:
+        'Read-only query, one PostgreSQL read for 1–100 distinct UUIDs, response in request order with lowercase UUIDs. No Mercado Pago calls, writes or financial data. Unknown users have premium=false; account existence belongs to Users. Body limit 16 KiB. Same coverage and 30-second client freshness policy as the individual badge.',
+      security: [{ gatewayBearer: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['userIds'],
+              additionalProperties: false,
+              properties: {
+                userIds: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: 100,
+                  uniqueItems: true,
+                  items: { type: 'string', format: 'uuid' },
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        '200': {
+          description: 'Public flags only',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['data'],
+                additionalProperties: false,
+                properties: {
+                  data: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['userId', 'premium'],
+                      additionalProperties: false,
+                      properties: {
+                        userId: { type: 'string', format: 'uuid' },
+                        premium: { type: 'boolean' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': problem,
+        '401': problem,
+        '405': problem,
+        '413': problem,
+        '415': problem,
+        '500': problem,
+        '503': problem,
+      },
+    },
+  },
+  '/billing/users/{userId}/premium-badge': {
+    get: {
+      operationId: 'getPublicPremiumBadge',
+      summary: 'Public Premium badge for a user; requires an authenticated viewer',
+      description:
+        'Read-only paid coverage, independent of renewal/provider status. No Mercado Pago calls or reconciliation. A UUID without paid coverage returns false; account existence belongs to Users. No financial data is returned. Responses use Cache-Control: no-store; clients should revalidate within 30 seconds and on foreground.',
+      security: [{ gatewayBearer: [] }],
+      parameters: [
+        { name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      responses: {
+        '200': {
+          description: 'Only user identity and current paid badge eligibility',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['data'],
+                additionalProperties: false,
+                properties: {
+                  data: {
+                    type: 'object',
+                    required: ['userId', 'premium'],
+                    additionalProperties: false,
+                    properties: {
+                      userId: { type: 'string', format: 'uuid' },
+                      premium: { type: 'boolean' },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        '400': problem,
+        '401': problem,
+        '405': problem,
+        '503': problem,
+        '500': problem,
+      },
+    },
+  },
   '/billing/webhooks/mercadopago': {
     post: {
       operationId: 'receiveMercadoPagoNotification',

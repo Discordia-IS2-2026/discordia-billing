@@ -2,10 +2,11 @@ import { createServer } from 'node:http';
 import type { Logger } from 'pino';
 import { serveDocs } from './docs/routes.js';
 import { checkHealth, type DatabaseProbe } from './health/health.js';
-import { HttpError } from './http/errors.js';
-import { sendJson } from './http/json.js';
+import { BadRequestError, HttpError } from './http/errors.js';
+import { readJson, sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { getUserId } from './http/identity.js';
+import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
 import {
   notificationPath,
   type NotificationsController,
@@ -27,7 +28,7 @@ export interface AppDependencies {
   readinessTimeoutMs?: number;
   subscriptions?: SubscriptionsApi;
   notifications?: NotificationsController;
-  premium?: Pick<PremiumRepository, 'benefits'>;
+  premium?: Pick<PremiumRepository, 'benefits'> & Partial<Pick<PremiumRepository, 'badges'>>;
   cancellations?: CancellationApi;
 }
 
@@ -45,6 +46,74 @@ export const createApp = ({
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (pathname === '/billing/users/premium-badges') {
+        getUserId(req.headers);
+        if (req.method !== 'POST')
+          throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use POST', {
+            Allow: 'POST',
+          });
+        if (
+          !req.headers['content-type']
+            ?.split(';')[0]
+            ?.trim()
+            .toLowerCase()
+            .match(/^application\/json$/)
+        )
+          throw new HttpError(
+            415,
+            'Unsupported Media Type',
+            'UNSUPPORTED_MEDIA_TYPE',
+            'Use application/json',
+          );
+        const body: unknown = await readJson(req);
+        if (
+          !body ||
+          typeof body !== 'object' ||
+          Array.isArray(body) ||
+          Object.keys(body).some((key) => key !== 'userIds') ||
+          !('userIds' in body) ||
+          !Array.isArray(body.userIds) ||
+          body.userIds.length < 1 ||
+          body.userIds.length > 100 ||
+          !body.userIds.every((id: unknown): id is string => typeof id === 'string' && isUuid(id))
+        )
+          throw new BadRequestError(
+            'Provide 1 to 100 UUIDs in userIds; additional fields are not accepted',
+          );
+        const userIds = body.userIds.map((id: string) => id.toLowerCase());
+        if (new Set(userIds).size !== userIds.length)
+          throw new BadRequestError('userIds must not contain duplicates');
+        if (!premium?.badges)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BILLING_UNAVAILABLE',
+            'Premium storage is not configured',
+          );
+        sendJson(res, 200, { data: await premium.badges(userIds) });
+        return;
+      }
+      const badge = /^\/billing\/users\/([^/]+)\/premium-badge$/.exec(pathname ?? '');
+      if (badge) {
+        getUserId(req.headers);
+        if (req.method !== 'GET')
+          throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use GET', {
+            Allow: 'GET',
+          });
+        const userId = badge[1]!;
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId))
+          throw new BadRequestError('userId must be a UUID');
+        if (!premium)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BILLING_UNAVAILABLE',
+            'Premium storage is not configured',
+          );
+        const coverage = await premium.benefits(userId);
+        sendJson(res, 200, { data: { userId, premium: coverage.active } });
+        return;
+      }
       if (pathname === cancellationPath) {
         if (!cancellationController)
           throw new HttpError(

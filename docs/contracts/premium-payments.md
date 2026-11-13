@@ -521,6 +521,44 @@ deben conservarse el pago `186802476495`, la cuota `7033630117` y el mismo perí
 completará los avisos reprocesables; un fallo nuevo debe mostrar un código
 concreto. No modificar el estado o las fechas manualmente para hacer pasar la prueba.
 
+## Insignia pública de cobertura
+
+`GET /billing/users/:userId/premium-badge` requiere identidad autenticada del
+Gateway y un UUID válido. Devuelve únicamente
+`{ "data": { "userId": "uuid", "premium": true } }` con `Cache-Control: no-store`.
+Reutiliza los períodos pagados confirmados y sus fechas: cancelar la renovación
+no quita la insignia durante la cobertura. No consulta Mercado Pago, reconcilia,
+publica eventos ni modifica datos. No devuelve fechas de pagos, importes,
+suscripciones o emails.
+
+Billing no conoce la existencia de cuentas de Users. Un UUID sin cobertura,
+incluso desconocido, devuelve `premium: false`, no 404. El perfil público de
+Users sigue siendo quien determina si una cuenta puede mostrarse. UUID inválido:
+400; sin identidad: 401; almacenamiento no configurado: 503; fallo interno: 500,
+con Problem Details. Web revalida como máximo cada 30 segundos mientras el perfil
+está abierto y al recuperar visibilidad; puede existir ese breve desfase visual
+al vencer o activarse la cobertura. Una consulta fallida significa desconocido,
+no una confirmación de que el usuario no es Premium.
+
+### Consulta de insignias por lote
+
+`POST /billing/users/premium-badges` es una consulta de solo lectura autenticada
+por Gateway. Body JSON: `{ "userIds": ["uuid-a", "uuid-b"] }`. Acepta de 1 a 100
+UUIDs distintos (sin duplicados incluso si cambia el uso de mayúsculas), sin
+campos adicionales, con un máximo de 16 KiB. Devuelve
+`{ "data": [{ "userId": "uuid-a", "premium": true }, { "userId": "uuid-b", "premium": false }] }`
+en el orden solicitado y con UUIDs normalizados a minúsculas. La consulta carga
+los períodos de todos esos usuarios en una sola lectura PostgreSQL y reutiliza
+`currentCoverage`. No crea ni modifica pagos/períodos, no consulta Mercado Pago y
+no requiere migraciones. También conserva `Cache-Control: no-store`.
+
+El listado Web consulta solamente los miembros cargados, en lotes de hasta 100,
+y reutiliza la misma caché por actor/usuario que los perfiles públicos. Al cargar
+otra página pide únicamente los IDs nuevos o vencidos. No solicita insignias ni
+mantiene timers si el panel está cerrado. Al vencer la caché o volver a primer
+plano revalida. Los errores no impiden consultar miembros ni sus menús: las
+insignias quedan desconocidas y se ofrece reintentar.
+
 ## Alcance pendiente
 
 No se implementan reactivación, refunds/contracargos posteriores, wallets,

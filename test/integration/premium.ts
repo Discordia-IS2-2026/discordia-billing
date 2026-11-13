@@ -601,6 +601,74 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
   );
 
   await t.test(
+    'public badge reads confirmed periods without changing canceled contracts or financial data',
+    async () => {
+      const f = await fixture();
+      const { invoice } = f.charge();
+      await f.service.verifyInvoice(invoice.id);
+      const payment = await db.premiumPayment.findFirstOrThrow({
+        where: { subscriptionId: f.local.id },
+      });
+      await db.premiumSubscription.update({
+        where: { id: f.local.id },
+        data: { status: 'CANCELED', providerStatus: 'cancelled' },
+      });
+      await db.premiumPeriod.update({
+        where: { paymentId: payment.id },
+        data: {
+          startsAt: new Date(Date.now() - 120000),
+          endsAt: new Date(Date.now() + 60000),
+        },
+      });
+      const before = await db.premiumSubscription.findUniqueOrThrow({ where: { id: f.local.id } });
+      const app = createApp({ database: { check: async () => {} }, logger, premium: repository });
+      await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', resolve));
+      const base = `http://127.0.0.1:${(app.address() as AddressInfo).port}/billing/users`;
+      const headers = { 'x-user-id': randomUUID() };
+      try {
+        const response = await fetch(`${base}/${f.local.userId}/premium-badge`, { headers });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), {
+          data: { userId: f.local.userId, premium: true },
+        });
+        const free = randomUUID();
+        const batchResponse = await fetch(`${base}/premium-badges`, {
+          method: 'POST',
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ userIds: [f.local.userId, free] }),
+        });
+        assert.equal(batchResponse.status, 200);
+        assert.deepEqual(await batchResponse.json(), {
+          data: [
+            { userId: f.local.userId, premium: true },
+            { userId: free, premium: false },
+          ],
+        });
+        assert.deepEqual(
+          await db.premiumSubscription.findUniqueOrThrow({ where: { id: f.local.id } }),
+          before,
+        );
+        assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 1);
+        await db.premiumPeriod.update({
+          where: { paymentId: payment.id },
+          data: { endsAt: new Date(Date.now() - 1000) },
+        });
+        assert.deepEqual(
+          await (await fetch(`${base}/${f.local.userId}/premium-badge`, { headers })).json(),
+          { data: { userId: f.local.userId, premium: false } },
+        );
+        const unknown = randomUUID();
+        assert.deepEqual(
+          await (await fetch(`${base}/${unknown}/premium-badge`, { headers })).json(),
+          { data: { userId: unknown, premium: false } },
+        );
+      } finally {
+        await new Promise<void>((resolve) => app.close(() => resolve()));
+      }
+    },
+  );
+
+  await t.test(
     'simultaneous duplicate notices/payment verifications produce exactly one payment and period',
     async () => {
       const f = await fixture();

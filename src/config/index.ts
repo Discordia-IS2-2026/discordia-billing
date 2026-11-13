@@ -6,6 +6,13 @@ export interface AppConfig {
   database: { url: string; timeoutMs: number };
   shutdownTimeoutMs: number;
   rabbitmq: { url: string | null; exchange: string };
+  mercadoPago: { accessToken: string; backUrl: string; timeoutMs: number } | null;
+  premium: {
+    collectorId: string;
+    liveMode: boolean;
+    publicPort: number;
+    authentication: { mode: 'webhook' | 'ipn'; secret: string };
+  } | null;
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -43,6 +50,52 @@ export const loadConfig = (env: Env): AppConfig => {
   if (!host.trim()) throw new Error('HOST must not be empty');
   const exchange = env.RABBITMQ_BILLING_EXCHANGE ?? 'discordia.billing';
   if (!exchange.trim()) throw new Error('RABBITMQ_BILLING_EXCHANGE must not be empty');
+  let mercadoPago: AppConfig['mercadoPago'] = null;
+  if (env.MERCADOPAGO_ACCESS_TOKEN || env.MERCADOPAGO_BACK_URL) {
+    const token = env.MERCADOPAGO_ACCESS_TOKEN;
+    if (!token || /\s/.test(token)) throw new Error('MERCADOPAGO_ACCESS_TOKEN must be configured');
+    const backUrl = connectionUrl(env.MERCADOPAGO_BACK_URL, 'MERCADOPAGO_BACK_URL', ['https:']);
+    const parsed = new URL(backUrl);
+    if (parsed.username || parsed.password || backUrl.length > 2048)
+      throw new Error('MERCADOPAGO_BACK_URL is invalid');
+    mercadoPago = {
+      accessToken: token,
+      backUrl,
+      timeoutMs: integer(env, 'MERCADOPAGO_TIMEOUT_MS', 10000, 30000),
+    };
+  }
+  let premium: AppConfig['premium'] = null;
+  if (
+    env.MERCADOPAGO_NOTIFICATIONS_MODE ||
+    env.MERCADOPAGO_COLLECTOR_ID ||
+    env.MERCADOPAGO_NOTIFICATIONS_SECRET
+  ) {
+    const mode = env.MERCADOPAGO_NOTIFICATIONS_MODE;
+    const secret = env.MERCADOPAGO_NOTIFICATIONS_SECRET;
+    if (
+      !mercadoPago ||
+      !['webhook', 'ipn'].includes(mode ?? '') ||
+      !secret ||
+      secret.length < 32 ||
+      /\s/.test(secret)
+    )
+      throw new Error(
+        'Premium notifications require Mercado Pago, an explicit webhook/ipn mode and a secret of at least 32 characters',
+      );
+    if (
+      !/^\d{1,30}$/.test(env.MERCADOPAGO_COLLECTOR_ID ?? '') ||
+      !['true', 'false'].includes(env.MERCADOPAGO_LIVE_MODE ?? '')
+    )
+      throw new Error(
+        'MERCADOPAGO_COLLECTOR_ID and MERCADOPAGO_LIVE_MODE must be configured explicitly',
+      );
+    premium = {
+      collectorId: env.MERCADOPAGO_COLLECTOR_ID!,
+      liveMode: env.MERCADOPAGO_LIVE_MODE === 'true',
+      publicPort: integer(env, 'NOTIFICATIONS_PORT', 4061, 65535),
+      authentication: { mode: mode as 'webhook' | 'ipn', secret },
+    };
+  }
   return {
     nodeEnv,
     host,
@@ -59,5 +112,7 @@ export const loadConfig = (env: Env): AppConfig => {
         : null,
       exchange,
     },
+    mercadoPago,
+    premium,
   };
 };

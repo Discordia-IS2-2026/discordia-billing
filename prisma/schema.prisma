@@ -7,7 +7,7 @@ datasource db {
   provider = "postgresql"
 }
 
-// Infrastructure draft: no business tables or definitive migrations yet.
+// SQL migrations also enforce CHECKs and a partial unique index not expressible here.
 model OutboxEvent {
   id               String    @id @default(uuid()) @db.Uuid
   type             String    @db.VarChar(128)
@@ -33,4 +33,160 @@ model IdempotencyRecord {
   // A record is committed together with the operation's database effects.
   // Only completed operations are persisted; failures roll back the reservation.
   @@id([actorId, operation, key])
+}
+
+enum BillingInterval {
+  MONTHS
+  DAYS
+}
+
+enum PremiumSubscriptionStatus {
+  CREATING
+  PENDING
+  RECONCILIATION_REQUIRED
+  ACTIVE
+  PAUSED
+  CANCELED
+  EXPIRED
+  FAILED
+}
+
+model SubscriptionPlan {
+  id            String                @id @default(uuid()) @db.Uuid
+  code          String                @unique @db.VarChar(64)
+  name          String                @db.VarChar(100)
+  amountMinor   BigInt
+  currency      String                @db.Char(3)
+  frequency     Int
+  interval      BillingInterval
+  enabled       Boolean               @default(true)
+  createdAt     DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime              @updatedAt @db.Timestamptz(3)
+  subscriptions PremiumSubscription[]
+}
+
+model PremiumSubscription {
+  id                        String                    @id @default(uuid()) @db.Uuid
+  userId                    String                    @db.Uuid
+  planId                    String                    @db.Uuid
+  plan                      SubscriptionPlan          @relation(fields: [planId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status                    PremiumSubscriptionStatus @default(CREATING)
+  provider                  String                    @default("MERCADO_PAGO") @db.VarChar(32)
+  providerSubscriptionId    String?                   @db.VarChar(128)
+  providerStatus            String?                   @db.VarChar(32)
+  providerUpdatedAt         DateTime?                 @db.Timestamptz(3)
+  checkoutUrl               String?                   @db.VarChar(2048)
+  // Immutable commercial snapshot for this contracting attempt.
+  planName                  String                    @db.VarChar(100)
+  amountMinor               BigInt
+  currency                  String                    @db.Char(3)
+  frequency                 Int
+  interval                  BillingInterval
+  payerEmail                String                    @db.VarChar(254)
+  backUrl                   String                    @db.VarChar(2048)
+  idempotencyKey            String                    @db.VarChar(128)
+  requestHash               String                    @db.Char(64)
+  lastErrorCode             String?                   @db.VarChar(64)
+  lastReconciledAt          DateTime?                 @db.Timestamptz(3)
+  createdAt                 DateTime                  @default(now()) @db.Timestamptz(3)
+  updatedAt                 DateTime                  @updatedAt @db.Timestamptz(3)
+  nextPaymentReconcileAt    DateTime                  @default(now()) @db.Timestamptz(3)
+  paymentReconcileAttempts  Int                       @default(0)
+  paymentReconcileBlocked   Boolean                   @default(false)
+  paymentReconcileErrorCode String?                   @db.VarChar(64)
+  paymentReconcileToken     String?                   @db.Uuid
+  payments                  PremiumPayment[]
+  cancellation              PremiumCancellation?
+
+  @@unique([userId, idempotencyKey])
+  @@unique([provider, providerSubscriptionId])
+  @@index([userId, createdAt, id])
+  @@index([status, createdAt, id])
+  @@index([nextPaymentReconcileAt, id])
+}
+
+// One durable work item per provider resource. Generations prevent a notice received
+// during processing from being lost; duplicate deliveries never duplicate payments.
+model MercadoPagoNotification {
+  id                  String    @id @default(uuid()) @db.Uuid
+  topic               String    @db.VarChar(64)
+  resourceId          String    @db.VarChar(128)
+  requestedGeneration Int       @default(1)
+  processedGeneration Int       @default(0)
+  blockedGeneration   Int       @default(0)
+  attempts            Int       @default(0)
+  nextAttemptAt       DateTime  @default(now()) @db.Timestamptz(3)
+  leaseUntil          DateTime? @db.Timestamptz(3)
+  leaseToken          String?   @db.Uuid
+  lastErrorCode       String?   @db.VarChar(64)
+  firstReceivedAt     DateTime  @default(now()) @db.Timestamptz(3)
+  lastReceivedAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([topic, resourceId])
+  @@index([nextAttemptAt, id])
+}
+
+// Confirmed financial facts only; never store card information or webhook bodies.
+model PremiumPayment {
+  id                String              @id @default(uuid()) @db.Uuid
+  subscriptionId    String              @db.Uuid
+  subscription      PremiumSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  providerPaymentId String              @unique @db.VarChar(128)
+  providerInvoiceId String              @unique @db.VarChar(128)
+  amountMinor       BigInt
+  currency          String              @db.Char(3)
+  approvedAt        DateTime            @db.Timestamptz(3)
+  createdAt         DateTime            @default(now()) @db.Timestamptz(3)
+  period            PremiumPeriod?
+
+  @@index([subscriptionId, createdAt, id])
+}
+
+model PremiumPeriod {
+  id        String         @id @default(uuid()) @db.Uuid
+  paymentId String         @unique @db.Uuid
+  payment   PremiumPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  startsAt  DateTime       @db.Timestamptz(3)
+  endsAt    DateTime       @db.Timestamptz(3)
+
+  @@index([endsAt, startsAt])
+}
+
+enum PremiumCancellationStatus {
+  PENDING_VERIFICATION
+  CONFIRMED
+  FAILED
+  REVIEW_REQUIRED
+}
+
+model PremiumCancellation {
+  id                 String                       @id @default(uuid()) @db.Uuid
+  subscriptionId     String                       @unique @db.Uuid
+  subscription       PremiumSubscription          @relation(fields: [subscriptionId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status             PremiumCancellationStatus    @default(PENDING_VERIFICATION)
+  requestedAt        DateTime                     @default(now()) @db.Timestamptz(3)
+  confirmedAt        DateTime?                    @db.Timestamptz(3)
+  attempts           Int                          @default(0)
+  nextAttemptAt      DateTime                     @default(now()) @db.Timestamptz(3)
+  leaseToken         String?                      @db.Uuid
+  leaseUntil         DateTime?                    @db.Timestamptz(3)
+  lastErrorCode      String?                      @db.VarChar(64)
+  failureStatus      Int?
+  mutationDispatched Boolean                      @default(false)
+  updatedAt          DateTime                     @updatedAt @db.Timestamptz(3)
+  requests           PremiumCancellationRequest[]
+
+  @@index([status, nextAttemptAt, id])
+}
+
+// A key remains bound to its original subscription even if the actor later
+// starts another one. Successful replays report current paid coverage.
+model PremiumCancellationRequest {
+  userId         String              @db.Uuid
+  key            String              @db.VarChar(128)
+  cancellationId String              @db.Uuid
+  cancellation   PremiumCancellation @relation(fields: [cancellationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+
+  @@id([userId, key])
 }

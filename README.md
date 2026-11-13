@@ -1,23 +1,47 @@
 # Discordia Billing
 
-Scaffolding del microservicio de monetización, con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
-La rama inicial del repositorio es `main`.
+Microservicio de monetización con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
+Incluye catálogo local, checkout alojado de Mercado Pago, recepción durable de notificaciones,
+verificación de cobros individuales y períodos Premium confirmados.
 
 ## Inicio local
 
 ```bash
 npm ci
-cp .env.example .env
-# Editar DATABASE_URL para una base exclusiva de Billing.
+test -f .env || cp .env.example .env
+# Revisar las credenciales de .env; nunca usar la DB de otro microservicio.
+docker compose up -d postgres --wait
 npm run prisma:generate
+npm run prisma:deploy
+npm run prisma:seed
 npm run dev
 ```
 
 El puerto inicial es 4060 (configurable; todavía no está registrado en Infra/Gateway).
-No se levanta PostgreSQL automáticamente. Se necesita una instancia accesible mediante DATABASE_URL.
-`GET /health` ejecuta `SELECT 1`: devuelve 200 si PostgreSQL responde y 503 si falla o vence el timeout.
-La comprobación valida conectividad, no la existencia de tablas o migraciones. No requiere tablas para arrancar.
-`GET /docs` enlaza el contrato OpenAPI disponible en `GET /openapi.json`.
+El compose propio crea PostgreSQL 16, base `discordia_billing`, volumen `discordia-billing_billing_postgres_data`
+y puerto local `127.0.0.1:5460`, independientes de la infraestructura de los demás servicios. El puerto se
+puede cambiar con BILLING_POSTGRES_PORT (ajustando también DATABASE_URL). La contraseña del ejemplo es solo
+para desarrollo local. Si se cambian usuario/contraseña/base, actualizar POSTGRES_* y ambas DATABASE_URL.
+La configuración POSTGRES_* inicializa un volumen nuevo; cambiarla no modifica un volumen ya inicializado.
+`docker compose down` detiene este entorno sin borrar el volumen; no hace falta resetear bases para migrar.
+
+| Ruta          | Semántica                                                            |
+| ------------- | -------------------------------------------------------------------- |
+| `GET /livez`  | 200 si el proceso atiende HTTP; no consulta dependencias externas.   |
+| `GET /readyz` | 200 si PostgreSQL y las tablas de Billing son accesibles; 503 si no. |
+| `GET /health` | Alias compatible de /readyz, marcado deprecated en OpenAPI.          |
+
+Readiness tiene un límite global DATABASE_TIMEOUT_MS (3000 ms por defecto), además de los timeouts de
+conexión/consulta del driver. No expone errores internos ni credenciales. Un PostgreSQL vacío responde 503
+hasta aplicar las migraciones. No valida todo el schema: usar Prisma Migrate para detectar diferencias.
+RabbitMQ no es una dependencia crítica todavía: no hay publisher/consumer activo y no se conecta al broker.
+La aplicación puede arrancar sin PostgreSQL y seguir respondiendo /livez mientras /readyz devuelve 503.
+`GET /docs` y `/docs/` muestran Swagger UI interactivo (Try it out), usando el contrato de
+`GET /openapi.json`. CSS y JavaScript se sirven desde Billing, sin CDN ni envío al validador externo.
+Accediendo desde localhost/127.0.0.1 se muestra un campo «Usuario local (UUID)» para probar directamente
+sin Gateway. Solo agrega x-user-id a requests de /billing/ del mismo origen y no persiste el valor.
+Esto simula la identidad confiable exclusivamente en desarrollo; no autentica una cuenta real.
+Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó la autorización del backend.
 
 ## Arquitectura
 
@@ -27,15 +51,119 @@ La comprobación valida conectividad, no la existencia de tablas o migraciones. 
 - `src/config`: validación explícita de entorno, sin cargar secretos al importar módulos.
 - `src/http`: JSON acotado a 16 KiB por defecto, identidad Gateway y Problem Details.
 - `src/infra/database`: factoría Prisma y transacciones serializables con retries acotados.
-- `src/infra/payments/payment-provider.ts`: interfaz del futuro proveedor; ninguna implementación seleccionada.
+- `src/infra/payments/payment-provider.ts`: interfaz reservada para pagos; independiente del contrato de suscripciones.
+- `src/infra/payments/subscription-provider.ts`: puerto de creación/consulta de contratos de suscripción.
+- `src/infra/payments/mercado-pago.provider.ts`: adaptador HTTP MP con timeout, validación y errores sanitizados.
+- `src/modules/subscriptions`: DTOs, catálogo, reservas transaccionales, contratación y reconciliación.
+- `src/modules/premium`: inbox durable, validación de notificaciones, cobros, períodos y worker recuperable.
+- `src/infra/payments/premium-payment-provider.ts`: puerto para consultar contratos, cuotas y pagos.
+- `src/infra/payments/mercado-pago-premium.provider.ts`: adaptador de verificación y búsqueda paginada.
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-No existen endpoints de Premium, wallets, compras ni boosts todavía. Los modelos Prisma son borradores
-de infraestructura; no se crearon migraciones. La generación y validación de Prisma no modifican la base.
-No ejecutar `prisma db push` sobre bases compartidas ni interpretar este esquema como diseño comercial definitivo.
-Los scripts `prisma:migrate` y `prisma:deploy` quedan preparados para etapas posteriores y se ejecutan explícitamente.
-No hay migraciones automáticas al iniciar ni al construir Docker.
+No existen wallets, compras de puntos ni boosts. La migración inicial
+`20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
+Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
+deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
+minúsculo de 64 caracteres y código HTTP 100..599. No son reglas comerciales de monetización.
+
+`npm run prisma:deploy` aplica migraciones pendientes sin borrar datos; repetirlo no vuelve a ejecutar una
+migración confirmada. `npm run prisma:migrate -- --name nombre` se reserva para nuevos cambios en desarrollo
+y puede requerir permisos de shadow database. No ejecutar `db push`/reset sobre bases compartidas.
+La generación/validación de Prisma no modifica la base. No hay migraciones automáticas en el arranque HTTP
+ni en el build Docker: se aplican explícitamente o mediante la tarea one-shot del compose con perfil app.
+
+## Premium: catálogo y checkout alojado
+
+La migración `20261105010000_premium_checkout` agrega SubscriptionPlan y PremiumSubscription, snapshots
+comerciales, FK de plan con RESTRICT, idempotencia por usuario/clave y un índice parcial que impide más
+de una suscripción abierta por usuario. No modifica la migración inicial ni datos históricos.
+
+Configurar la pareja MERCADOPAGO_ACCESS_TOKEN / MERCADOPAGO_BACK_URL y, opcionalmente,
+MERCADOPAGO_TIMEOUT_MS. La URL de retorno debe ser HTTPS y controlada por la aplicación. No se aceptan
+URLs ni precios en el request. Sin credenciales se puede consultar el catálogo/estado, pero iniciar
+checkout devuelve 503. El token se guarda solo en el entorno; no se necesitan SDK ni claves públicas.
+
+| Método | Ruta                                | Comportamiento                                                  |
+| ------ | ----------------------------------- | --------------------------------------------------------------- |
+| GET    | `/billing/plans`                    | Planes locales habilitados, con montos en centavos como string. |
+| POST   | `/billing/me/premium/subscriptions` | Body `{planId,payerEmail}` y header Idempotency-Key.            |
+| GET    | `/billing/me/premium/subscription`  | Estado actual del actor o null.                                 |
+
+Las rutas de usuario requieren Gateway autenticado; su integración en ese repositorio queda pendiente.
+Billing crea primero una reserva local, luego una suscripción individual pending en MP, sin plan asociado
+ni datos de tarjeta. external_reference es el UUID local, nunca un ID de usuario enviado en el body.
+El frontend recibe checkoutUrl (init_point de MP). Un 201 confirma el checkout local; un 202 indica una
+operación en curso o incierta. Ninguno concede Premium, tampoco un providerStatus authorized.
+
+Timeouts/respuestas inciertas mantienen bloqueado el intento y no repiten el POST externo. Los reintentos
+usan la misma clave y body. La recuperación se ejecuta sin crear otro contrato:
+
+```bash
+npm run subscriptions:reconcile -- UUID_LOCAL [ID_INDIVIDUAL_MP]
+```
+
+El seed local registra Discordia Premium mensual por ARS 9999.99 y conserva ediciones previas. No llama
+a Mercado Pago ni utiliza el plan MP creado anteriormente. El comando está disponible como
+`npm run prisma:seed` o `node dist/seed.js`. El target Docker migrations despliega y ejecuta ese seed.
+La reserva de un checkout abandonado no se libera automáticamente: requiere verificar el estado remoto.
+
+Ver ejemplos de contratación en [premium-subscriptions.md](docs/contracts/premium-subscriptions.md).
+
+## Premium: cobros y renovaciones
+
+La migración nueva `20261105020000_premium_payments` agrega inbox de notificaciones, pagos aprobados,
+períodos confirmados y scheduling de reconciliación. No altera migraciones ya aplicadas.
+
+- `POST /billing/webhooks/mercadopago`: público, sin JWT, autenticación explícita según Webhooks/IPN.
+  Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
+- `POST /billing/users/premium-badges`: consulta de solo lectura de 1–100 UUIDs
+  distintos en `{userIds}`; una lectura PostgreSQL para todas las insignias,
+  sin Mercado Pago, mutaciones ni migraciones. Retorna `{data:[{userId,premium}]}`.
+- `GET /billing/users/:userId/premium-badge`: autenticado por Gateway; devuelve únicamente
+  `{data:{userId,premium}}` desde cobertura pagada. No consulta MP ni modifica datos;
+  un UUID sin cobertura devuelve `false`. Ver [contrato de insignia pública](docs/contracts/premium-payments.md#insignia-pública-de-cobertura).
+- `GET /billing/me/premium/benefits`: privado/autenticado; `{data:{active,validUntil}}` según períodos
+  confirmados y fecha actual. Un contrato autorizado por sí solo no concede Premium.
+- `POST /billing/me/premium/subscription/cancel`: autenticado, con Idempotency-Key;
+  cancela la renovación síncronamente con MP y conserva períodos pagados. Devuelve 200
+  confirmado o 202 pendiente de verificación; el worker recupera resultados inciertos.
+- `npm run premium:reconcile -- <UUID-local>`: recuperar cobros perdidos desde API sin crear otro checkout.
+  El worker usa la misma verificación para renovaciones, con scheduling persistido y retries.
+- `npm run premium:inspect -- <UUID-local>`: diagnóstico JSON de datos locales y MP,
+  sin reconciliar ni modificar suscripciones, pagos, períodos, notificaciones o jobs.
+  En Docker: `docker compose exec billing node dist/inspect-premium.js <UUID-local>`.
+
+Para activar esta etapa configurar también `MERCADOPAGO_NOTIFICATIONS_MODE`,
+`MERCADOPAGO_NOTIFICATIONS_SECRET`, `MERCADOPAGO_COLLECTOR_ID` y `MERCADOPAGO_LIVE_MODE`.
+El modo no se deduce ni se cambia automáticamente al fallar una firma.
+
+**Ngrok:** usar `ngrok http 4061`, con destino
+`https://<tunel>.ngrok-free.app/billing/webhooks/mercadopago`. El puerto 4061 solo expone el receptor;
+no publicar 4060, que confía en identidad Gateway. Para IPN agregar el callback token a la URL.
+Los detalles, la ambigüedad de `notification_url` para Suscripciones y la configuración de la cuenta
+están documentados en [premium-payments.md](docs/contracts/premium-payments.md).
+
+Pendientes: homologar los flujos operativos con la cuenta MP real/de prueba; reversiones de pagos,
+publicación y consumo de eventos de beneficios. Esta etapa activa y expira cobertura en Billing;
+no modifica ni sincroniza todavía Users/Servers.
+
+SCRUM-92 agrega la migración `20261105040000_premium_cancellation`: intenciones
+durables por suscripción, claves por usuario, leases y recuperación con jitter.
+Los jobs no dependen de que continúe vigente la cobertura. GET de suscripción
+actual muestra `renewalStatus` y `cancellation`, separados de los beneficios.
+La confirmación no cancela/refunde cobros iniciados ni elimina pagos o períodos.
+Ver [contrato y prueba del endpoint](docs/contracts/premium-payments.md#scrum-92-cancelar-la-renovación-desde-discordia)
+y [ADR 0002](docs/adr/0002-synchronous-premium-cancellation.md).
+
+La migración `20261105030000_premium_reconciliation` agrega la marca temporal
+`providerUpdatedAt` y metadatos de bloqueo/reintentos. La búsqueda de cuotas usa
+la paginación efectiva de MP sin enviar un `limit` supuesto. El estado remoto se
+sincroniza solo tras verificar contrato/vendedor/usuario y no retrocede por
+respuestas antiguas. Errores permanentes bloquean el trabajo; los transitorios
+tienen backoff y un máximo de ocho intentos, con códigos sanitizados en logs.
+El comando manual recupera scheduling y avisos bloqueados relacionados después
+de una reconciliación exitosa. Ver [validación con la suscripción existente](docs/contracts/premium-payments.md#diagnóstico-y-validación-de-la-suscripción-de-prueba).
 
 ## Consistencia preparada
 
@@ -45,13 +173,13 @@ Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus
 
 Las transacciones reintentan hasta 8 veces errores P2034 y conflictos SQL 40001/40P01 envueltos como P2010,
 incluyendo conflictos del adaptador. Cada callback puede ejecutarse otra vez; llamadas a proveedores y RabbitMQ
-deben quedar fuera. La idempotencia de pago externo deberá utilizar también la clave del proveedor.
+deben quedar fuera. Las garantías idempotentes del proveedor se deben comprobar por endpoint:
+no se presupone que la idempotencia de otras APIs de pagos alcance a POST /preapproval.
 
 El repositorio de idempotencia persiste solo respuestas terminadas, atómicamente con los efectos del dominio.
 La clave se limita por actor y operación; el hash corresponderá al input validado y canonizado. No se eligió
-un TTL: una limpieza arbitraria podría permitir repetir una operación monetaria. Falta implementar la
-orquestación de concurrentes (incluido replay después de P2002 fuera de la transacción abortada), la
-validación HTTP de claves y el procesamiento deduplicado de webhooks. No se promete exactamente una vez.
+un TTL: una limpieza arbitraria podría permitir repetir una operación monetaria. El inicio de suscripciones implementa
+reservas durables, claves/hash canónicos y protección contra concurrentes. No se promete exactamente una vez.
 
 La outbox guarda eventos; no hay relay ni conexión RabbitMQ activos. La interfaz de publicación prevé
 un exchange topic durable `discordia.billing` y confirmación del broker. Antes de publicar eventos reales
@@ -59,10 +187,11 @@ se deben acordar sus contratos, implementar relay, retries/DLQ y consumidores id
 
 ## Seguridad
 
-Las rutas actuales son operativas y públicas. Los futuros endpoints de usuario deberán obtener identidad
-mediante Gateway; `getUserId` valida UUID, pero no autentica JWT. Gateway debe eliminar headers suministrados
+Las rutas operativas son públicas; las de usuario obtienen identidad
+mediante Gateway. `getUserId` valida UUID, pero no autentica JWT. Gateway debe eliminar headers suministrados
 por el cliente e inyectar `x-user-id`, y Billing debe permanecer en red privada.
-Los webhooks futuros tendrán firma del proveedor sobre bytes originales y no usarán esa identidad.
+El receptor de notificaciones no usa la identidad Gateway. Webhooks valida el manifest HMAC oficial;
+IPN usa un callback token propio y verifica los hechos por API, sin atribuir una firma inexistente a MP.
 No se registran headers, bodies, connection strings ni errores crudos de drivers/proveedores.
 
 ## Verificaciones
@@ -71,21 +200,43 @@ No se registran headers, bodies, connection strings ni errores crudos de drivers
 npm run prisma:validate
 npm run prisma:generate
 npm run check
+npm run test:coverage
+npm run test:integration
+npm run test:integration:coverage
 ```
 
-Los tests usan recursos inyectados y no requieren PostgreSQL ni RabbitMQ. Son tests unitarios y HTTP,
-no demuestran integridad o concurrencia real en PostgreSQL. Las integraciones temporales de base de datos
-se agregarán al definir migraciones/flujos de negocio.
+`npm test` y cobertura ejecutan unitarios/HTTP con recursos inyectados; no requieren Docker. La cobertura
+nativa de Node mide los módulos cargados, excluye código generado y no incluye automáticamente el entrypoint
+src/index.ts. El arranque real de la aplicación también se verifica con la imagen Docker.
+
+Las integraciones requieren Docker y crean un contenedor PostgreSQL 16 nuevo, puerto aleatorio ligado a
+127.0.0.1, contraseña aleatoria y datos en tmpfs. El runner genera la URL; ignora DATABASE_URL y .env como
+destinos y elimina exclusivamente su contenedor al terminar (también ante errores y señales normales).
+No monta volúmenes persistentes ni usa bases existentes. Si falta Docker, falla de forma explícita.
+
+Las pruebas verifican migración desde cero, deploy repetido, ausencia de drift detectado por Prisma,
+conexión/autenticación, PK/UUID/JSON/CHECKs por SQL directo, atomicidad de outbox/idempotencia y estados
+/livez-/readyz con schema ausente y bloqueo real de PostgreSQL. Las restricciones CHECK no se comparan
+completamente por Prisma: se validan además con SQL.
+Los tests de contratación agregan concurrencia, replays, respuestas perdidas, conciliación positiva/negativa,
+falla de confirmación local, catálogo y upgrade desde la migración anterior con datos preexistentes.
+Las pruebas de cobros incluyen duplicados concurrentes, orden de eventos, períodos, rollback,
+leases recuperables, pérdida de notificaciones, fallos de proveedor y aislamiento del listener público.
+Los adaptadores se prueban con transporte HTTP simulado, sin crear ni cobrar suscripciones reales en MP.
 
 ## Docker
 
 ```bash
-docker build -t discordia-billing .
-docker run --rm --env-file .env -p 4060:4060 discordia-billing
+docker compose --profile app up -d --build
 ```
 
-Desde un contenedor `localhost` se refiere al propio contenedor: DATABASE_URL debe usar un hostname
-accesible en la red Docker correspondiente. La imagen ejecuta el servicio con usuario no-root y tiene
-healthcheck. No contiene el CLI de Prisma ni aplica migraciones: se ejecutarán desde una tarea de despliegue.
+El perfil app espera PostgreSQL saludable, ejecuta la tarea migrate y solo inicia Billing si termina
+correctamente. Usa DATABASE_URL_DOCKER con hostname `postgres`, mientras DATABASE_URL apunta a localhost
+para las herramientas ejecutadas desde el host. Los servicios quedan dentro del proyecto compose de Billing.
+
+El Dockerfile tiene targets build, migrations (CLI y schema para deploy) y runtime. El runtime usa usuario
+no-root, no incluye CLI de Prisma y su healthcheck consulta /readyz. Para orquestadores que distingan
+liveness/readiness, configurar /livez para reinicio de proceso y /readyz para admisión de tráfico.
+El cierre SIGTERM/SIGINT drena HTTP antes de desconectar Prisma, con timeout para conexiones HTTP pendientes.
 
 Los cambios futuros en Infra, Gateway, Servers y clientes se detallan en [architecture.md](docs/architecture.md).

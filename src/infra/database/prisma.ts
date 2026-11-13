@@ -13,7 +13,20 @@ export const createDatabase = (config: AppConfig['database']) => {
   return {
     client,
     check: async (): Promise<void> => {
-      await client.$queryRaw`SELECT 1`;
+      // A live connection without the infrastructure tables is not ready for work.
+      // LIMIT 1 avoids scanning queues/history; only normal read locks are taken.
+      await client.$queryRaw`
+        SELECT
+          (SELECT "id" FROM "OutboxEvent" LIMIT 1) AS "outbox",
+          (SELECT "actorId" FROM "IdempotencyRecord" LIMIT 1) AS "idempotency",
+          (SELECT "id" FROM "SubscriptionPlan" LIMIT 1) AS "plans",
+          (SELECT "providerUpdatedAt" FROM "PremiumSubscription" LIMIT 1) AS "subscriptions",
+          (SELECT "blockedGeneration" FROM "MercadoPagoNotification" LIMIT 1) AS "notifications",
+          (SELECT "id" FROM "PremiumPayment" LIMIT 1) AS "payments",
+          (SELECT "id" FROM "PremiumPeriod" LIMIT 1) AS "periods",
+          (SELECT "id" FROM "PremiumCancellation" LIMIT 1) AS "cancellations",
+          (SELECT "userId" FROM "PremiumCancellationRequest" LIMIT 1) AS "cancellation_requests"
+      `;
     },
     close: (): Promise<void> => client.$disconnect(),
   };

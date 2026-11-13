@@ -1,0 +1,55 @@
+name: discordia-billing
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-billing}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configure POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-discordia_billing}
+    ports:
+      - '127.0.0.1:${BILLING_POSTGRES_PORT:-5460}:5432'
+    volumes:
+      - billing_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    profiles: ['app']
+    build:
+      context: .
+      target: migrations
+    environment:
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Configure DATABASE_URL_DOCKER in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  billing:
+    profiles: ['app']
+    build:
+      context: .
+      target: runtime
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL_DOCKER:?Configure DATABASE_URL_DOCKER in .env}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MERCADOPAGO_ACCESS_TOKEN: ${MERCADOPAGO_ACCESS_TOKEN:-}
+      MERCADOPAGO_BACK_URL: ${MERCADOPAGO_BACK_URL:-}
+      MERCADOPAGO_TIMEOUT_MS: ${MERCADOPAGO_TIMEOUT_MS:-10000}
+      MERCADOPAGO_NOTIFICATIONS_MODE: ${MERCADOPAGO_NOTIFICATIONS_MODE:-}
+      MERCADOPAGO_NOTIFICATIONS_SECRET: ${MERCADOPAGO_NOTIFICATIONS_SECRET:-}
+      MERCADOPAGO_COLLECTOR_ID: ${MERCADOPAGO_COLLECTOR_ID:-}
+      MERCADOPAGO_LIVE_MODE: ${MERCADOPAGO_LIVE_MODE:-}
+    ports:
+      - '127.0.0.1:4060:4060'
+      - '127.0.0.1:4061:4061'
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  billing_postgres_data:

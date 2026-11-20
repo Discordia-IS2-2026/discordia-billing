@@ -19,6 +19,11 @@ import { HttpError } from './http/errors.js';
 import { CancellationRepository } from './modules/subscriptions/cancellation.repository.js';
 import { CancellationService } from './modules/subscriptions/cancellation.service.js';
 import type { CancellationApi } from './modules/subscriptions/cancellation.controller.js';
+import { PointsRepository, PointsService } from './modules/points/index.js';
+import { MercadoPagoOrdersProvider } from './infra/payments/mercado-pago-orders.provider.js';
+import { PointCheckoutRepository } from './modules/points/checkout.repository.js';
+import { PointCheckoutService } from './modules/points/checkout.service.js';
+import { PointCheckoutWorker } from './modules/points/checkout.worker.js';
 
 interface DatabaseResource extends DatabaseProbe {
   close(): Promise<void>;
@@ -39,6 +44,22 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
   const provider = config.mercadoPago
     ? new MercadoPagoPremiumProvider(config.mercadoPago.accessToken, config.mercadoPago.timeoutMs)
     : null;
+  const points = database.client
+    ? new PointsService(new PointsRepository(database.client, config.points.intentTtlMinutes))
+    : undefined;
+  const pointCheckouts =
+    database.client && config.mercadoPago && config.points.checkoutCollectorId
+      ? new PointCheckoutService(
+          new PointCheckoutRepository(database.client),
+          new MercadoPagoOrdersProvider(
+            config.mercadoPago.accessToken,
+            config.mercadoPago.timeoutMs,
+          ),
+          { backUrl: config.mercadoPago.backUrl, collectorId: config.points.checkoutCollectorId },
+          logger,
+        )
+      : undefined;
+  const pointsWorker = pointCheckouts ? new PointCheckoutWorker(pointCheckouts, logger) : undefined;
   const concreteSubscriptions = database.client
     ? new SubscriptionsService(
         new SubscriptionsRepository(database.client),
@@ -117,12 +138,15 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     server,
     notificationServer,
     logger,
+    points,
+    pointCheckouts,
     start: async (): Promise<void> => {
       try {
         await listen(server, config.port);
         if (notificationServer && config.premium)
           await listen(notificationServer, config.premium.publicPort);
         worker?.start();
+        pointsWorker?.start();
         logger.info(
           { port: config.port, notificationsPort: config.premium?.publicPort },
           'Billing HTTP server listening',
@@ -141,6 +165,7 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
             close(server),
             ...(notificationServer ? [close(notificationServer)] : []),
             worker?.stop(),
+            pointsWorker?.stop(),
           ]);
           const failure = results.find((result) => result.status === 'rejected');
           if (failure?.status === 'rejected') throw failure.reason;

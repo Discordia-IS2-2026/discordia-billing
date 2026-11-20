@@ -26,6 +26,8 @@
     "subscriptions:reconcile": "node --import tsx src/reconcile-subscription.ts",
     "premium:reconcile": "node --import tsx src/reconcile-premium.ts",
     "premium:inspect": "node --import tsx src/inspect-premium.ts",
+    "points:reconcile-checkout": "node --import tsx src/reconcile-point-checkout.ts",
+    "points:test": "node --import tsx src/test-point-checkout.ts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

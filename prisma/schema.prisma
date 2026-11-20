@@ -275,6 +275,8 @@ model PointPurchase {
   createdAt      DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
   payments       PointPayment[]
+  expiresAt      DateTime            @db.Timestamptz(3)
+  checkout       PointCheckout?
 
   @@unique([userId, idempotencyKey])
   @@unique([id, amountMinor, currency])
@@ -297,8 +299,47 @@ model PointPayment {
   verifiedAt        DateTime?          @db.Timestamptz(3)
   createdAt         DateTime           @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime           @updatedAt @db.Timestamptz(3)
+  checkout          PointCheckout?
 
+  @@unique([id, purchaseId])
   @@unique([purchaseId, attemptKey])
   @@unique([provider, providerPaymentId])
   @@index([purchaseId, createdAt, id])
+}
+
+enum PointCheckoutStatus {
+  PREPARED
+  CREATING
+  READY
+  UNCERTAIN
+  REJECTED
+  REVIEW_REQUIRED
+  EXPIRED
+}
+
+// Durable order-creation operation; no payment confirmation or ledger fulfillment.
+model PointCheckout {
+  id                String              @id @default(uuid()) @db.Uuid
+  purchaseId        String              @unique @db.Uuid
+  purchase          PointPurchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paymentId         String              @unique @db.Uuid
+  payment           PointPayment        @relation(fields: [paymentId, purchaseId], references: [id, purchaseId], onDelete: Restrict, onUpdate: Restrict)
+  status            PointCheckoutStatus @default(PREPARED)
+  providerOrderId   String?             @unique @db.VarChar(128)
+  checkoutUrl       String?             @db.VarChar(2048)
+  providerStatus    String?             @db.VarChar(64)
+  backUrl           String              @db.VarChar(2048)
+  collectorId       String              @db.VarChar(30)
+  expirationSeconds Int
+  dispatchedAt      DateTime?           @db.Timestamptz(3)
+  leaseToken        String?             @db.Uuid
+  leaseUntil        DateTime?           @db.Timestamptz(3)
+  attempts          Int                 @default(0)
+  nextAttemptAt     DateTime            @default(now()) @db.Timestamptz(3)
+  lastErrorCode     String?             @db.VarChar(64)
+  createdAt         DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@unique([paymentId, purchaseId])
+  @@index([status, nextAttemptAt, id])
 }

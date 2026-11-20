@@ -15,6 +15,9 @@ y puntos usan enteros, pero son unidades distintas. Premium mensual es ARS 9999.
 siguen pendientes. Ver [ADR 0003](adr/0003-wallet-single-entry-ledger.md) y [contrato interno](contracts/wallet-ledger.md).
 El [ADR 0004](adr/0004-point-catalog-and-purchase-intentions.md) y el
 [contrato de puntos](contracts/point-purchases.md) describen la segunda etapa.
+La etapa 3 agrega generación interna de Checkout Pro vía Orders API y recuperación
+durable con worker opt-in, sin pagos aprobados ni acreditaciones. Ver
+[ADR 0005](adr/0005-point-checkout-pro-orders.md) y [contrato](contracts/point-checkouts.md).
 
 ## HTTP actual
 

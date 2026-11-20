@@ -8,7 +8,7 @@ import {
 } from './points.types.js';
 
 // Unique-key races are retried only after rollback. External calls must never enter this path.
-async function uniqueRetry<T>(work: () => Promise<T>): Promise<T> {
+export async function uniqueRetry<T>(work: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await work();
@@ -27,7 +27,13 @@ async function uniqueRetry<T>(work: () => Promise<T>): Promise<T> {
 }
 
 export class PointsRepository implements PointsStore {
-  constructor(private readonly db: PrismaClient) {}
+  constructor(
+    private readonly db: PrismaClient,
+    private readonly intentTtlMinutes = 30,
+  ) {
+    if (!Number.isInteger(intentTtlMinutes) || intentTtlMinutes < 1 || intentTtlMinutes > 120)
+      throw new PointsError('INVALID_POINT_REQUEST');
+  }
 
   listPackages() {
     return this.db.pointPackage.findMany({
@@ -61,6 +67,7 @@ export class PointsRepository implements PointsStore {
             points: pack.points,
             amountMinor: pack.amountMinor,
             currency: pack.currency,
+            expiresAt: new Date(Date.now() + this.intentTtlMinutes * 60000),
           },
         });
         return { created: true, data: purchase };
@@ -84,6 +91,7 @@ export class PointsRepository implements PointsStore {
         if (!purchase) throw new PointsError('POINT_PURCHASE_NOT_FOUND');
         if (purchase.status !== 'PENDING_PAYMENT')
           throw new PointsError('POINT_PURCHASE_NOT_PAYABLE');
+        if (purchase.expiresAt <= new Date()) throw new PointsError('POINT_PURCHASE_EXPIRED');
         const payment = await tx.pointPayment.create({
           data: {
             purchaseId,

@@ -184,6 +184,23 @@ y conserva cualquier edición previa. La migración aditiva `20261120010000_poin
 no altera Premium ni el ledger. Ver [contrato de puntos](docs/contracts/point-purchases.md)
 y [ADR 0004](docs/adr/0004-point-catalog-and-purchase-intentions.md).
 
+La etapa 3 permite generar un checkout **interno** mediante Checkout Pro Orders API.
+Se reutilizan credenciales/transporte de Mercado Pago; no cambia la contratación Premium.
+Las intenciones vencen en 30 minutos configurables y la order recibe el tiempo restante;
+se excluye efectivo, se guarda order ID/URL y las operaciones inciertas se recuperan
+por consultas con leases/backoff, sin repetir el POST ni acreditar puntos.
+Habilitación explícita `POINTS_CHECKOUT_ENABLED=true` y `POINTS_MERCADOPAGO_COLLECTOR_ID`;
+por defecto no se ejecuta el worker de puntos. No hay endpoints públicos de puntos aún.
+Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
+[ADR 0005](docs/adr/0005-point-checkout-pro-orders.md). Recuperación operativa:
+`npm run points:reconcile-checkout -- UUID-DE-COMPRA-LOCAL` (escribe estado local, no crea orders).
+
+Para validar manualmente contra **Mercado Pago de prueba**, usar `npm run points:test -- check`
+y el [procedimiento aislado](docs/contracts/point-checkout-manual-test.md): archivo
+`.env.points-test`, credenciales separadas de Premium y base terminada en `points_test`.
+El CLI prepara paquete/intención/checkout y ofrece una inspección remota de solo lectura.
+Antes de escribir exige verificar por GET que el vendedor sea una cuenta de prueba.
+
 La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.
 

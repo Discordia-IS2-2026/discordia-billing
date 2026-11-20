@@ -7,6 +7,7 @@ export interface AppConfig {
   shutdownTimeoutMs: number;
   rabbitmq: { url: string | null; exchange: string };
   mercadoPago: { accessToken: string; backUrl: string; timeoutMs: number } | null;
+  points: { intentTtlMinutes: number; checkoutCollectorId: string | null };
   premium: {
     collectorId: string;
     liveMode: boolean;
@@ -65,6 +66,12 @@ export const loadConfig = (env: Env): AppConfig => {
     };
   }
   let premium: AppConfig['premium'] = null;
+  if (env.POINTS_CHECKOUT_ENABLED && !['true', 'false'].includes(env.POINTS_CHECKOUT_ENABLED))
+    throw new Error('POINTS_CHECKOUT_ENABLED must be true or false');
+  const checkoutEnabled = env.POINTS_CHECKOUT_ENABLED === 'true';
+  const pointsCollector = env.POINTS_MERCADOPAGO_COLLECTOR_ID ?? env.MERCADOPAGO_COLLECTOR_ID;
+  if (checkoutEnabled && (!mercadoPago || !/^\d{1,30}$/.test(pointsCollector ?? '')))
+    throw new Error('Points checkout requires Mercado Pago and a valid seller collector ID');
   if (
     env.MERCADOPAGO_NOTIFICATIONS_MODE ||
     env.MERCADOPAGO_COLLECTOR_ID ||
@@ -113,6 +120,10 @@ export const loadConfig = (env: Env): AppConfig => {
       exchange,
     },
     mercadoPago,
+    points: {
+      intentTtlMinutes: integer(env, 'POINTS_INTENT_TTL_MINUTES', 30, 120),
+      checkoutCollectorId: checkoutEnabled ? pointsCollector! : null,
+    },
     premium,
   };
 };

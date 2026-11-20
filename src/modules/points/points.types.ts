@@ -31,6 +31,8 @@ export class PointsError extends Error {
       | 'POINT_PACKAGE_NOT_FOUND'
       | 'POINT_PURCHASE_NOT_FOUND'
       | 'POINT_PURCHASE_NOT_PAYABLE'
+      | 'POINT_PURCHASE_EXPIRED'
+      | 'POINT_CHECKOUT_UNAVAILABLE'
       | 'IDEMPOTENCY_KEY_REUSED',
   ) {
     super(code);

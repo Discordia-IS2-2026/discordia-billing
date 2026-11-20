@@ -268,7 +268,10 @@ export async function pointsTests(t: TestContext, db: PrismaClient, url: string)
         await assert.rejects(sql.query('DELETE FROM "PointPurchase" WHERE id=$1', [purchase.id]), {
           code: '55000',
         });
-        await assert.rejects(sql.query('TRUNCATE "PointPayment"'), { code: '55000' });
+        // PointCheckout now references this table: PostgreSQL rejects a plain
+        // truncate before triggers. CASCADE must still hit the history guard.
+        await assert.rejects(sql.query('TRUNCATE "PointPayment"'), { code: '0A000' });
+        await assert.rejects(sql.query('TRUNCATE "PointPayment" CASCADE'), { code: '55000' });
         await assert.rejects(sql.query('TRUNCATE "PointPurchase" CASCADE'), { code: '55000' });
         await assert.rejects(db.pointPackage.delete({ where: { id: purchase.packageId } }), {
           code: 'P2003',

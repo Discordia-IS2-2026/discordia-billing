@@ -17,6 +17,8 @@ import { premiumTests } from './premium.js';
 import { cancellationTests } from './cancellation.js';
 import { walletTests } from './wallet.js';
 import { pointsTests } from './points.js';
+import { pointCheckoutTests } from './point-checkout.js';
+import { pointsSandboxTests } from './points-sandbox.js';
 
 test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000 }, async (t) => {
   assert.equal(process.env.BILLING_ISOLATED_POSTGRES, '1', 'Run npm run test:integration');
@@ -80,7 +82,7 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       const history = await pool.query<{ migration_name: string; finished_at: Date }>(
         'SELECT migration_name, finished_at FROM "_prisma_migrations" WHERE rolled_back_at IS NULL',
       );
-      assert.equal(history.rows.length, 7);
+      assert.equal(history.rows.length, 8);
       assert.deepEqual(history.rows.map((row) => row.migration_name).sort(), [
         '20261105000000_infrastructure',
         '20261105010000_premium_checkout',
@@ -89,6 +91,7 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
         '20261105040000_premium_cancellation',
         '20261120000000_wallet_ledger',
         '20261120010000_point_catalog_purchases',
+        '20261120020000_point_checkouts',
       ]);
       assert.ok(history.rows.every((row) => row.finished_at));
       assert.match(migrate('migrate', 'deploy'), /No pending migrations/);
@@ -260,4 +263,6 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await cancellationTests(t, database.client);
   await walletTests(t, database.client, url);
   await pointsTests(t, database.client, url);
+  await pointCheckoutTests(t, database.client, url);
+  await pointsSandboxTests(t, database.client);
 });

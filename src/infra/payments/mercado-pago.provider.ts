@@ -85,6 +85,7 @@ export class MercadoPagoProvider implements SubscriptionProvider {
     path: string,
     body?: unknown,
     method = body === undefined ? 'GET' : 'POST',
+    headers: Readonly<Record<string, string>> = {},
   ): Promise<unknown> {
     try {
       const response = await this.fetcher(`https://api.mercadopago.com${path}`, {
@@ -92,6 +93,7 @@ export class MercadoPagoProvider implements SubscriptionProvider {
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',
+          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',

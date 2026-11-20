@@ -7,11 +7,14 @@ Servers mantiene emojis y proyecta beneficios efectivos derivados de boosts. Exp
 quedan fuera de Billing. No hay transacciones distribuidas ni acceso directo a otras bases.
 
 El módulo subscriptions implementa catálogo, contratación y cancelación; premium verifica cobros,
-renovaciones y cobertura. El módulo wallet agrega saldo y ledger internos, sin pagos únicos ni paquetes.
+renovaciones y cobertura. El módulo wallet agrega saldo y ledger internos. El módulo points agrega
+catálogo de paquetes, snapshots de compras e intentos de pago locales, sin cobros ni acreditaciones.
 El ledger registra deltas inmutables con origen estable y signo según tipo; el saldo se materializa
 atómicamente por trigger. Los pagos conservan estados separados y avisos deduplicados. Montos monetarios
 y puntos usan enteros, pero son unidades distintas. Premium mensual es ARS 9999.99; reembolsos y boosts
 siguen pendientes. Ver [ADR 0003](adr/0003-wallet-single-entry-ledger.md) y [contrato interno](contracts/wallet-ledger.md).
+El [ADR 0004](adr/0004-point-catalog-and-purchase-intentions.md) y el
+[contrato de puntos](contracts/point-purchases.md) describen la segunda etapa.
 
 ## HTTP actual
 

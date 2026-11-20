@@ -27,7 +27,10 @@ export const createDatabase = (config: AppConfig['database']) => {
           (SELECT "id" FROM "PremiumCancellation" LIMIT 1) AS "cancellations",
           (SELECT "userId" FROM "PremiumCancellationRequest" LIMIT 1) AS "cancellation_requests",
           (SELECT "id" FROM "Wallet" LIMIT 1) AS "wallets",
-          (SELECT "id" FROM "LedgerEntry" LIMIT 1) AS "ledger"
+          (SELECT "id" FROM "LedgerEntry" LIMIT 1) AS "ledger",
+          (SELECT "id" FROM "PointPackage" LIMIT 1) AS "point_packages",
+          (SELECT "id" FROM "PointPurchase" LIMIT 1) AS "point_purchases",
+          (SELECT "id" FROM "PointPayment" LIMIT 1) AS "point_payments"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

@@ -61,7 +61,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-Existe un módulo interno de wallet/ledger (ver abajo), sin compras de puntos ni boosts. La migración inicial
+Existen módulos internos de wallet/ledger y catálogo/intenciones de puntos (ver abajo), sin cobros únicos ni boosts. La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -170,10 +170,20 @@ de una reconciliación exitosa. Ver [validación con la suscripción existente](
 El ledger de puntos es single-entry, append-only y separado de los estados mutables de pagos. Billing posee ambos.
 WalletService permite crédito/débito interno con origen estable, bigint e idempotencia global por tipo/origen.
 Saldo y ledger se confirman juntos: un trigger materializa el saldo e impide escrituras parciales o directas.
-Las compensaciones requieren motivo y actor; no se permiten saldos negativos. No hay endpoints nuevos,
-compras de puntos, paquetes ni integración con Premium/boosts/emojis/RabbitMQ en esta etapa.
+Las compensaciones requieren motivo y actor; no se permiten saldos negativos. No hay endpoints nuevos
+ni integración con Premium/boosts/emojis/RabbitMQ en esta etapa.
 La migración aditiva `20261120000000_wallet_ledger` no altera datos Premium existentes.
 Ver [contrato interno](docs/contracts/wallet-ledger.md) y [ADR 0003](docs/adr/0003-wallet-single-entry-ledger.md).
+
+La etapa 2 agrega `src/modules/points`: catálogo `PointPackage`, intenciones `PointPurchase`
+con snapshot comercial inmutable e intentos `PointPayment` (varios por compra). Permite múltiples
+compras por usuario con idempotencia por usuario/clave; ninguna reserva llama a Mercado Pago
+ni acredita puntos. Los importes monetarios menores y las cantidades de puntos son bigint separados.
+`npm run prisma:seed` incluye un **ejemplo deshabilitado**, no un precio comercial aprobado,
+y conserva cualquier edición previa. La migración aditiva `20261120010000_point_catalog_purchases`
+no altera Premium ni el ledger. Ver [contrato de puntos](docs/contracts/point-purchases.md)
+y [ADR 0004](docs/adr/0004-point-catalog-and-purchase-intentions.md).
+
 La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.
 

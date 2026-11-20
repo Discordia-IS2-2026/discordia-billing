@@ -1,5 +1,9 @@
 # Wallet y ledger: contrato interno, etapa 1
 
+La etapa 2 agrega [catálogo e intenciones de compra](point-purchases.md), sin llamar
+a este servicio ni acreditar puntos. La futura identidad de crédito será
+POINT_PURCHASE / point.purchase / UUID de compra, no el ID de cada intento de pago.
+
 No hay endpoints HTTP, pagos únicos, paquetes, recompensas, boosts ni consumo de
 RabbitMQ. No se otorgan puntos por poseer Premium. Billing es dueño exclusivo de
 los datos; otros servicios no consultan su base.

@@ -228,3 +228,77 @@ model LedgerEntry {
   @@unique([type, originType, originId])
   @@unique([walletId, version])
 }
+
+enum PointPurchaseStatus {
+  PENDING_PAYMENT
+  PAYMENT_CONFIRMED
+  CANCELED
+  EXPIRED
+  FAILED
+}
+
+enum PointPaymentStatus {
+  CREATED
+  PENDING
+  UNKNOWN
+  APPROVED
+  REJECTED
+  CANCELED
+}
+
+model PointPackage {
+  id          String          @id @default(uuid()) @db.Uuid
+  code        String          @unique @db.VarChar(64)
+  name        String          @db.VarChar(100)
+  points      BigInt
+  amountMinor BigInt
+  currency    String          @db.Char(3)
+  enabled     Boolean         @default(false)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @db.Timestamptz(3)
+  purchases   PointPurchase[]
+}
+
+// Commercial terms and request identity are immutable; status is independent of fulfillment.
+model PointPurchase {
+  id             String              @id @default(uuid()) @db.Uuid
+  userId         String              @db.Uuid
+  packageId      String              @db.Uuid
+  package        PointPackage        @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  packageCode    String              @db.VarChar(64)
+  packageName    String              @db.VarChar(100)
+  points         BigInt
+  amountMinor    BigInt
+  currency       String              @db.Char(3)
+  idempotencyKey String              @db.VarChar(128)
+  status         PointPurchaseStatus @default(PENDING_PAYMENT)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+  payments       PointPayment[]
+
+  @@unique([userId, idempotencyKey])
+  @@unique([id, amountMinor, currency])
+  @@index([userId, createdAt, id])
+  @@index([packageId])
+}
+
+// Mutable attempts, NOT ledger entries or proof of point accreditation.
+model PointPayment {
+  id                String             @id @default(uuid()) @db.Uuid
+  purchaseId        String             @db.Uuid
+  purchase          PointPurchase      @relation(fields: [purchaseId, amountMinor, currency], references: [id, amountMinor, currency], onDelete: Restrict, onUpdate: Restrict)
+  attemptKey        String             @db.VarChar(128)
+  provider          String             @db.VarChar(32)
+  providerPaymentId String?            @db.VarChar(128)
+  amountMinor       BigInt
+  currency          String             @db.Char(3)
+  status            PointPaymentStatus @default(CREATED)
+  providerUpdatedAt DateTime?          @db.Timestamptz(3)
+  verifiedAt        DateTime?          @db.Timestamptz(3)
+  createdAt         DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @db.Timestamptz(3)
+
+  @@unique([purchaseId, attemptKey])
+  @@unique([provider, providerPaymentId])
+  @@index([purchaseId, createdAt, id])
+}

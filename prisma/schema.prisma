@@ -190,3 +190,41 @@ model PremiumCancellationRequest {
 
   @@id([userId, key])
 }
+
+enum LedgerEntryType {
+  POINT_PURCHASE
+  BOOST_PURCHASE
+  EMOJI_PURCHASE
+  PREMIUM_REWARD
+  COMPENSATION
+}
+
+// Balance/version can only advance through the LedgerEntry INSERT trigger.
+model Wallet {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @unique @db.Uuid
+  balance   BigInt        @default(0)
+  version   BigInt        @default(0)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime      @default(now()) @updatedAt @db.Timestamptz(3)
+  entries   LedgerEntry[]
+}
+
+// Single-entry, append-only. SQL additionally enforces signs, actor/reason and chain integrity.
+model LedgerEntry {
+  id           String          @id @default(uuid()) @db.Uuid
+  walletId     String          @db.Uuid
+  wallet       Wallet          @relation(fields: [walletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  type         LedgerEntryType
+  delta        BigInt
+  originType   String          @db.VarChar(64)
+  originId     String          @db.VarChar(128)
+  reason       String?         @db.VarChar(500)
+  actorId      String?         @db.Uuid
+  version      BigInt
+  balanceAfter BigInt
+  createdAt    DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@unique([type, originType, originId])
+  @@unique([walletId, version])
+}

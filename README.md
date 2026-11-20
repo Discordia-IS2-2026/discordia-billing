@@ -61,7 +61,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-No existen wallets, compras de puntos ni boosts. La migración inicial
+Existe un módulo interno de wallet/ledger (ver abajo), sin compras de puntos ni boosts. La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -167,8 +167,14 @@ de una reconciliación exitosa. Ver [validación con la suscripción existente](
 
 ## Consistencia preparada
 
-El ledger de puntos será inmutable y separado de los estados mutables de pagos. Billing poseerá ambos.
-Los movimientos futuros se registrarán junto con el cambio de saldo y la outbox en una sola transacción.
+El ledger de puntos es single-entry, append-only y separado de los estados mutables de pagos. Billing posee ambos.
+WalletService permite crédito/débito interno con origen estable, bigint e idempotencia global por tipo/origen.
+Saldo y ledger se confirman juntos: un trigger materializa el saldo e impide escrituras parciales o directas.
+Las compensaciones requieren motivo y actor; no se permiten saldos negativos. No hay endpoints nuevos,
+compras de puntos, paquetes ni integración con Premium/boosts/emojis/RabbitMQ en esta etapa.
+La migración aditiva `20261120000000_wallet_ledger` no altera datos Premium existentes.
+Ver [contrato interno](docs/contracts/wallet-ledger.md) y [ADR 0003](docs/adr/0003-wallet-single-entry-ledger.md).
+La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.
 
 Las transacciones reintentan hasta 8 veces errores P2034 y conflictos SQL 40001/40P01 envueltos como P2010,

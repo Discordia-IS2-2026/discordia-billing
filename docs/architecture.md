@@ -6,11 +6,12 @@ Billing será fuente de verdad de saldos, pagos, suscripciones y boosts. Users m
 Servers mantiene emojis y proyecta beneficios efectivos derivados de boosts. Expedientes de investigación
 quedan fuera de Billing. No hay transacciones distribuidas ni acceso directo a otras bases.
 
-El módulo subscriptions implementa catálogo e inicio de contratación. Se reservarán wallets, payments
-y boosts cuando se implemente su primera operación.
-El ledger registrará débitos/créditos inmutables y sus referencias; los pagos tendrán estados mutables y
-recibos de webhook deduplicados. Montos monetarios y puntos se representan con enteros. El catálogo
-Premium mensual inicial es ARS 9999.99; reembolsos, activación, renovaciones y reglas de boosts quedan pendientes.
+El módulo subscriptions implementa catálogo, contratación y cancelación; premium verifica cobros,
+renovaciones y cobertura. El módulo wallet agrega saldo y ledger internos, sin pagos únicos ni paquetes.
+El ledger registra deltas inmutables con origen estable y signo según tipo; el saldo se materializa
+atómicamente por trigger. Los pagos conservan estados separados y avisos deduplicados. Montos monetarios
+y puntos usan enteros, pero son unidades distintas. Premium mensual es ARS 9999.99; reembolsos y boosts
+siguen pendientes. Ver [ADR 0003](adr/0003-wallet-single-entry-ledger.md) y [contrato interno](contracts/wallet-ledger.md).
 
 ## HTTP actual
 

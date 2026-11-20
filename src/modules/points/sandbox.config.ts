@@ -23,22 +23,25 @@ export function loadPointsSandboxConfig(env: Readonly<Record<string, string | un
     const config = loadConfig({
       NODE_ENV: 'test',
       DATABASE_URL: databaseUrl,
-      MERCADOPAGO_ACCESS_TOKEN: env.POINTS_TEST_ACCESS_TOKEN,
-      MERCADOPAGO_BACK_URL: env.POINTS_TEST_BACK_URL,
-      MERCADOPAGO_TIMEOUT_MS: env.POINTS_TEST_TIMEOUT_MS,
+      MERCADOPAGO_POINTS_ACCESS_TOKEN: env.POINTS_TEST_ACCESS_TOKEN,
+      MERCADOPAGO_POINTS_BACK_URL: env.POINTS_TEST_BACK_URL,
+      MERCADOPAGO_POINTS_TIMEOUT_MS: env.POINTS_TEST_TIMEOUT_MS,
       POINTS_INTENT_TTL_MINUTES: env.POINTS_TEST_INTENT_TTL_MINUTES,
       POINTS_CHECKOUT_ENABLED: 'true',
-      POINTS_MERCADOPAGO_COLLECTOR_ID: env.POINTS_TEST_COLLECTOR_ID,
+      MERCADOPAGO_POINTS_COLLECTOR_ID: env.POINTS_TEST_COLLECTOR_ID,
       LOG_LEVEL: 'silent',
     });
-    if (!config.mercadoPago || !config.points.checkoutCollectorId) throw new Error();
+    if (!config.points.provider || !config.points.checkoutCollectorId) throw new Error();
     return {
       database: config.database,
-      token: config.mercadoPago.accessToken,
-      backUrl: config.mercadoPago.backUrl,
-      timeoutMs: config.mercadoPago.timeoutMs,
+      token: config.points.provider.accessToken,
+      backUrl: config.points.provider.backUrl,
+      timeoutMs: config.points.provider.timeoutMs,
       collectorId: config.points.checkoutCollectorId,
       intentTtlMinutes: config.points.intentTtlMinutes,
+      applicationId: /^\d{1,30}$/.test(env.POINTS_TEST_APPLICATION_ID ?? '')
+        ? env.POINTS_TEST_APPLICATION_ID!
+        : null,
     };
   } catch {
     throw new PointsSandboxError('POINTS_TEST_CONFIGURATION_INVALID');

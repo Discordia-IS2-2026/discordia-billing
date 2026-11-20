@@ -9,18 +9,18 @@ Usa `points:test`, no la configuración ni las credenciales Premium de este cont
 ## Configuración
 
 ```dotenv
-# Credenciales y transporte existentes, nunca guardar valores reales en Git.
-MERCADOPAGO_ACCESS_TOKEN=...
-MERCADOPAGO_BACK_URL=https://tu-web.example/puntos
-MERCADOPAGO_TIMEOUT_MS=10000
+# Aplicación independiente de Premium; se reutiliza únicamente el transporte.
+MERCADOPAGO_POINTS_ACCESS_TOKEN=...
+MERCADOPAGO_POINTS_BACK_URL=https://tu-web.example/puntos
+MERCADOPAGO_POINTS_TIMEOUT_MS=10000
 POINTS_INTENT_TTL_MINUTES=30
 POINTS_CHECKOUT_ENABLED=true
-POINTS_MERCADOPAGO_COLLECTOR_ID=...
+MERCADOPAGO_POINTS_COLLECTOR_ID=...
 ```
 
-Deshabilitado por defecto. El collector puede heredar MERCADOPAGO_COLLECTOR_ID
-cuando ya se configuró Premium; usar el de POINTS evita habilitar notificaciones
-Premium innecesariamente. No se usan otros secretos ni se selecciona el entorno
+Deshabilitado por defecto. No hereda token ni collector de Premium.
+La etapa financiera usa configuración y firma propias, descritas en
+[pagos de puntos](point-payments.md). No se selecciona el entorno
 de Mercado Pago basándose en NODE_ENV. Confirmar que la aplicación/token tenga
 acceso a Checkout Pro Orders antes de habilitarlo en un entorno integrado.
 

@@ -114,6 +114,7 @@ export class PointCheckoutRepository {
 
   async confirm(job: CheckoutJob, remote: RemotePointOrder, now = new Date()) {
     return serializableTransaction(this.db, async (tx) => {
+      const current = await tx.pointCheckout.findUniqueOrThrow({ where: { id: job.id } });
       const updated = await tx.pointCheckout.updateMany({
         where: { id: job.id, leaseToken: job.leaseToken, leaseUntil: { gt: now } },
         data: {
@@ -121,7 +122,7 @@ export class PointCheckoutRepository {
             job.purchase.expiresAt <= now || remote.status === 'expired' ? 'EXPIRED' : 'READY',
           providerOrderId: remote.id,
           checkoutUrl: remote.checkoutUrl,
-          providerStatus: remote.status,
+          ...(!current.providerUpdatedAt ? { providerStatus: remote.status } : {}),
           leaseToken: null,
           leaseUntil: null,
           lastErrorCode: null,

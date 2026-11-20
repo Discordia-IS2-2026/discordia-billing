@@ -24,6 +24,13 @@ import { MercadoPagoOrdersProvider } from './infra/payments/mercado-pago-orders.
 import { PointCheckoutRepository } from './modules/points/checkout.repository.js';
 import { PointCheckoutService } from './modules/points/checkout.service.js';
 import { PointCheckoutWorker } from './modules/points/checkout.worker.js';
+import { MercadoPagoPointPaymentsProvider } from './infra/payments/mercado-pago-point-payments.provider.js';
+import { PointPaymentsRepository } from './modules/points/payments.repository.js';
+import { PointPaymentsService } from './modules/points/payments.service.js';
+import {
+  PointNotificationsController,
+  pointsNotificationPath,
+} from './modules/points/notifications.http.js';
 
 interface DatabaseResource extends DatabaseProbe {
   close(): Promise<void>;
@@ -48,18 +55,41 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     ? new PointsService(new PointsRepository(database.client, config.points.intentTtlMinutes))
     : undefined;
   const pointCheckouts =
-    database.client && config.mercadoPago && config.points.checkoutCollectorId
+    database.client && config.points.provider && config.points.checkoutCollectorId
       ? new PointCheckoutService(
           new PointCheckoutRepository(database.client),
           new MercadoPagoOrdersProvider(
-            config.mercadoPago.accessToken,
-            config.mercadoPago.timeoutMs,
+            config.points.provider.accessToken,
+            config.points.provider.timeoutMs,
           ),
-          { backUrl: config.mercadoPago.backUrl, collectorId: config.points.checkoutCollectorId },
+          {
+            backUrl: config.points.provider.backUrl,
+            collectorId: config.points.provider.collectorId,
+          },
           logger,
         )
       : undefined;
   const pointsWorker = pointCheckouts ? new PointCheckoutWorker(pointCheckouts, logger) : undefined;
+  const pointPayments =
+    database.client && config.points.provider && config.points.payments
+      ? new PointPaymentsService(
+          new PointPaymentsRepository(database.client),
+          new MercadoPagoPointPaymentsProvider(
+            config.points.provider.accessToken,
+            { collectorId: config.points.provider.collectorId, ...config.points.payments },
+            config.points.provider.timeoutMs,
+          ),
+          { collectorId: config.points.provider.collectorId, ...config.points.payments },
+          logger,
+        )
+      : undefined;
+  const pointNotifications =
+    pointPayments && config.points.payments
+      ? new PointNotificationsController(pointPayments.repository, config.points.payments.secret)
+      : undefined;
+  const paymentsWorker = pointPayments
+    ? new PointCheckoutWorker(pointPayments, logger, 10000, 'points.payments.worker')
+    : undefined;
   const concreteSubscriptions = database.client
     ? new SubscriptionsService(
         new SubscriptionsRepository(database.client),
@@ -98,20 +128,27 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     readinessTimeoutMs: config.database.timeoutMs,
     subscriptions,
     notifications,
+    pointNotifications,
     premium,
     cancellations: dependencies.cancellations ?? cancellationService,
   });
   // Only expose this listener through ngrok. The private application trusts
   // Gateway identity headers and must NOT be published as an unauthenticated API.
-  const notificationServer = notifications
-    ? createServer(
-        withHttpHandling(async (req, res) => {
-          if ((req.url ?? '/').split('?')[0] !== notificationPath)
-            throw new HttpError(404, 'Not Found', 'NOT_FOUND', 'Route not found');
-          await notifications.handle(req, res);
-        }, logger),
-      )
-    : undefined;
+  const notificationServer =
+    notifications || pointNotifications
+      ? createServer(
+          withHttpHandling(async (req, res) => {
+            const path = (req.url ?? '/').split('?')[0];
+            if (path === pointsNotificationPath && pointNotifications) {
+              await pointNotifications.handle(req, res);
+              return;
+            }
+            if (path !== notificationPath || !notifications)
+              throw new HttpError(404, 'Not Found', 'NOT_FOUND', 'Route not found');
+            await notifications.handle(req, res);
+          }, logger),
+        )
+      : undefined;
   const listen = (target: Server, port: number): Promise<void> =>
     new Promise((resolve, reject) => {
       const onError = (error: Error) => reject(error);
@@ -140,13 +177,18 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     logger,
     points,
     pointCheckouts,
+    pointPayments,
     start: async (): Promise<void> => {
       try {
         await listen(server, config.port);
-        if (notificationServer && config.premium)
-          await listen(notificationServer, config.premium.publicPort);
+        if (notificationServer)
+          await listen(
+            notificationServer,
+            config.premium?.publicPort ?? config.points.payments!.publicPort,
+          );
         worker?.start();
         pointsWorker?.start();
+        paymentsWorker?.start();
         logger.info(
           { port: config.port, notificationsPort: config.premium?.publicPort },
           'Billing HTTP server listening',
@@ -166,6 +208,7 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
             ...(notificationServer ? [close(notificationServer)] : []),
             worker?.stop(),
             pointsWorker?.stop(),
+            paymentsWorker?.stop(),
           ]);
           const failure = results.find((result) => result.status === 'rejected');
           if (failure?.status === 'rejected') throw failure.reason;

@@ -13,6 +13,10 @@ import {
 } from './modules/premium/notifications.http.js';
 import type { PremiumRepository } from './modules/premium/premium.repository.js';
 import {
+  pointsNotificationPath,
+  type PointNotificationsController,
+} from './modules/points/notifications.http.js';
+import {
   CancellationController,
   cancellationPath,
   type CancellationApi,
@@ -28,6 +32,7 @@ export interface AppDependencies {
   readinessTimeoutMs?: number;
   subscriptions?: SubscriptionsApi;
   notifications?: NotificationsController;
+  pointNotifications?: PointNotificationsController;
   premium?: Pick<PremiumRepository, 'benefits'> & Partial<Pick<PremiumRepository, 'badges'>>;
   cancellations?: CancellationApi;
 }
@@ -38,6 +43,7 @@ export const createApp = ({
   readinessTimeoutMs,
   subscriptions,
   notifications,
+  pointNotifications,
   premium,
   cancellations,
 }: AppDependencies) => {
@@ -46,6 +52,10 @@ export const createApp = ({
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (pathname === pointsNotificationPath && pointNotifications) {
+        await pointNotifications.handle(req, res);
+        return;
+      }
       if (pathname === '/billing/users/premium-badges') {
         getUserId(req.headers);
         if (req.method !== 'POST')

@@ -31,7 +31,9 @@ export const createDatabase = (config: AppConfig['database']) => {
           (SELECT "id" FROM "PointPackage" LIMIT 1) AS "point_packages",
           (SELECT "expiresAt" FROM "PointPurchase" LIMIT 1) AS "point_purchases",
           (SELECT "id" FROM "PointPayment" LIMIT 1) AS "point_payments",
-          (SELECT "id" FROM "PointCheckout" LIMIT 1) AS "point_checkouts"
+          (SELECT "providerUpdatedAt" FROM "PointCheckout" LIMIT 1) AS "point_checkouts",
+          (SELECT "id" FROM "PointCharge" LIMIT 1) AS "point_charges",
+          (SELECT "id" FROM "PointOrderNotification" LIMIT 1) AS "point_notifications"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

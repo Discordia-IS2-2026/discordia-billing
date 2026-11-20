@@ -311,10 +311,13 @@ export async function walletTests(t: TestContext, db: PrismaClient, url: string)
         for (const query of [
           `UPDATE "LedgerEntry" SET "delta"="delta" WHERE false`,
           `DELETE FROM "LedgerEntry" WHERE false`,
-          `TRUNCATE "LedgerEntry"`,
+          // Include new incoming purchase-credit FKs so the ledger's own trigger
+          // (not PostgreSQL's earlier FK check) is exercised.
+          `TRUNCATE "LedgerEntry" CASCADE`,
           `TRUNCATE "Wallet" CASCADE`,
         ])
           await assert.rejects(sql.query(query), { code: '55000' });
+        await assert.rejects(sql.query('TRUNCATE "LedgerEntry"'), { code: '0A000' });
         const saved = await db.ledgerEntry.findUniqueOrThrow({ where: { id: entry.id } });
         assert.deepEqual(saved, entry);
       },

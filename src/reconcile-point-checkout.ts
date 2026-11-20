@@ -11,14 +11,17 @@ const main = async () => {
   if (!id || extra || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
     throw new Error('Invalid local purchase UUID');
   const config = loadConfig(process.env);
-  if (!config.mercadoPago || !config.points.checkoutCollectorId)
+  if (!config.points.provider || !config.points.checkoutCollectorId)
     throw new Error('Points checkout is disabled');
   const db = createDatabase(config.database);
   try {
     const service = new PointCheckoutService(
       new PointCheckoutRepository(db.client),
-      new MercadoPagoOrdersProvider(config.mercadoPago.accessToken, config.mercadoPago.timeoutMs),
-      { backUrl: config.mercadoPago.backUrl, collectorId: config.points.checkoutCollectorId },
+      new MercadoPagoOrdersProvider(
+        config.points.provider.accessToken,
+        config.points.provider.timeoutMs,
+      ),
+      { backUrl: config.points.provider.backUrl, collectorId: config.points.checkoutCollectorId },
       createLogger(config.logLevel),
     );
     const result = await service.recover(id);

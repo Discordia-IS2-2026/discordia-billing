@@ -19,6 +19,7 @@ import { walletTests } from './wallet.js';
 import { pointsTests } from './points.js';
 import { pointCheckoutTests } from './point-checkout.js';
 import { pointsSandboxTests } from './points-sandbox.js';
+import { pointPaymentsTests } from './point-payments.js';
 
 test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000 }, async (t) => {
   assert.equal(process.env.BILLING_ISOLATED_POSTGRES, '1', 'Run npm run test:integration');
@@ -59,7 +60,12 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await runtime.start();
   const base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
   const status = async (path: string) => {
-    const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(5000) });
+    // Migration subprocesses block this process's event loop beyond keep-alive's
+    // idle timeout. Do not reuse their stale setup/probe connection afterwards.
+    const response = await fetch(`${base}${path}`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { connection: 'close' },
+    });
     const body = await response.json();
     return { status: response.status, body };
   };
@@ -82,7 +88,7 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       const history = await pool.query<{ migration_name: string; finished_at: Date }>(
         'SELECT migration_name, finished_at FROM "_prisma_migrations" WHERE rolled_back_at IS NULL',
       );
-      assert.equal(history.rows.length, 8);
+      assert.equal(history.rows.length, 9);
       assert.deepEqual(history.rows.map((row) => row.migration_name).sort(), [
         '20261105000000_infrastructure',
         '20261105010000_premium_checkout',
@@ -92,6 +98,7 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
         '20261120000000_wallet_ledger',
         '20261120010000_point_catalog_purchases',
         '20261120020000_point_checkouts',
+        '20261120030000_point_payments',
       ]);
       assert.ok(history.rows.every((row) => row.finished_at));
       assert.match(migrate('migrate', 'deploy'), /No pending migrations/);
@@ -265,4 +272,5 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await pointsTests(t, database.client, url);
   await pointCheckoutTests(t, database.client, url);
   await pointsSandboxTests(t, database.client);
+  await pointPaymentsTests(t, database.client);
 });

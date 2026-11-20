@@ -3,7 +3,7 @@
 La [etapa 3](point-checkouts.md) agrega checkouts internos, recuperación durable y
 expiresAt inmutable por compra (30 minutos por defecto). El replay no renueva ese
 vencimiento; nuevas reservas de intento de pago no se admiten después de expiresAt.
-La acreditación y los endpoints públicos siguen pendientes.
+La [etapa 4](point-payments.md) agrega acreditación verificada; los endpoints públicos de compra siguen pendientes.
 
 No hay endpoints HTTP nuevos. OpenAPI y contratos Premium permanecen intactos.
 Billing es propietario de estas tablas; ningún servicio accede a ellas directamente.

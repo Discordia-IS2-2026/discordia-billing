@@ -8,7 +8,7 @@ quedan fuera de Billing. No hay transacciones distribuidas ni acceso directo a o
 
 El módulo subscriptions implementa catálogo, contratación y cancelación; premium verifica cobros,
 renovaciones y cobertura. El módulo wallet agrega saldo y ledger internos. El módulo points agrega
-catálogo de paquetes, snapshots de compras e intentos de pago locales, sin cobros ni acreditaciones.
+catálogo de paquetes, snapshots de compras, intentos de pago, webhooks Orders y acreditación verificada.
 El ledger registra deltas inmutables con origen estable y signo según tipo; el saldo se materializa
 atómicamente por trigger. Los pagos conservan estados separados y avisos deduplicados. Montos monetarios
 y puntos usan enteros, pero son unidades distintas. Premium mensual es ARS 9999.99; reembolsos y boosts
@@ -18,6 +18,10 @@ El [ADR 0004](adr/0004-point-catalog-and-purchase-intentions.md) y el
 La etapa 3 agrega generación interna de Checkout Pro vía Orders API y recuperación
 durable con worker opt-in, sin pagos aprobados ni acreditaciones. Ver
 [ADR 0005](adr/0005-point-checkout-pro-orders.md) y [contrato](contracts/point-checkouts.md).
+La etapa 4 verifica Orders usando una aplicación MP independiente y acredita en una
+transacción local con wallet/ledger. Inbox, leases y reconciliación permiten recuperar
+fallos y pagos tardíos sin duplicar entregas. Ver [ADR 0006](adr/0006-point-order-verification-and-credit.md)
+y [pagos de puntos](contracts/point-payments.md). No hay frontend ni API pública de compras.
 
 ## HTTP actual
 

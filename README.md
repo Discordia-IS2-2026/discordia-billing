@@ -61,7 +61,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-Existen módulos internos de wallet/ledger y catálogo/intenciones de puntos (ver abajo), sin cobros únicos ni boosts. La migración inicial
+Existen módulos internos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), sin boosts ni API pública de compras. La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -185,11 +185,11 @@ no altera Premium ni el ledger. Ver [contrato de puntos](docs/contracts/point-pu
 y [ADR 0004](docs/adr/0004-point-catalog-and-purchase-intentions.md).
 
 La etapa 3 permite generar un checkout **interno** mediante Checkout Pro Orders API.
-Se reutilizan credenciales/transporte de Mercado Pago; no cambia la contratación Premium.
+Se reutiliza el transporte de Mercado Pago con **credenciales propias de Puntos**; no cambia Premium.
 Las intenciones vencen en 30 minutos configurables y la order recibe el tiempo restante;
 se excluye efectivo, se guarda order ID/URL y las operaciones inciertas se recuperan
 por consultas con leases/backoff, sin repetir el POST ni acreditar puntos.
-Habilitación explícita `POINTS_CHECKOUT_ENABLED=true` y `POINTS_MERCADOPAGO_COLLECTOR_ID`;
+Habilitación explícita `POINTS_CHECKOUT_ENABLED=true` y configuración `MERCADOPAGO_POINTS_*`;
 por defecto no se ejecuta el worker de puntos. No hay endpoints públicos de puntos aún.
 Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
 [ADR 0005](docs/adr/0005-point-checkout-pro-orders.md). Recuperación operativa:
@@ -197,9 +197,18 @@ Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
 
 Para validar manualmente contra **Mercado Pago de prueba**, usar `npm run points:test -- check`
 y el [procedimiento aislado](docs/contracts/point-checkout-manual-test.md): archivo
-`.env.points-test`, credenciales separadas de Premium y base terminada en `points_test`.
+`.env.points-test` o el mismo `.env` con `POINTS_TEST_ENV_FILE=.env`, credenciales separadas
+de Premium y base terminada en `points_test`.
 El CLI prepara paquete/intención/checkout y ofrece una inspección remota de solo lectura.
 Antes de escribir exige verificar por GET que el vendedor sea una cuenta de prueba.
+
+La etapa 4 agrega webhook HMAC independiente de puntos en
+`POST /billing/webhooks/mercadopago/points` (listener público 4061), inbox persistente,
+verificación autoritativa de Orders, pagos aprobados y acreditación atómica única
+al wallet/ledger. Incluye reconciliación automática y manual; dos pagos aprobados
+se conservan y requieren revisión, sin segunda entrega. No hay frontend ni endpoints
+públicos de compra. Configuración, CLI y límites en
+[pagos de puntos](docs/contracts/point-payments.md) y [ADR 0006](docs/adr/0006-point-order-verification-and-credit.md).
 
 La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.

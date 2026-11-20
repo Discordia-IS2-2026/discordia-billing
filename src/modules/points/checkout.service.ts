@@ -102,6 +102,7 @@ export class PointCheckoutService {
       status: expired && row.status === 'READY' ? 'EXPIRED' : row.status,
       checkoutUrl:
         !expired &&
+        !row.purchase.paymentReviewRequired &&
         row.purchase.status === 'PENDING_PAYMENT' &&
         row.status === 'READY' &&
         row.providerStatus === 'created'

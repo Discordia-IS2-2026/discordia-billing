@@ -1,8 +1,9 @@
 # Prueba manual: Checkout Pro Orders, sin dinero real
 
 La herramienta `points:test` reutiliza PointsService, PointCheckoutService y el
-adaptador Orders existente. No inicia servidor HTTP ni workers, no registra pagos
-aprobados, no acredita puntos y no usa las credenciales de Premium como fallback.
+adaptador Orders existente. No inicia servidor HTTP ni workers y no usa las
+credenciales de Premium como fallback. Solo el nuevo comando explícito `reconcile`
+verifica pagos y puede acreditar puntos; `inspect` sigue siendo estrictamente de lectura.
 Los comandos con escrituras se ejecutan **solo cuando los invoca el operador**.
 La implementación se verificó con mocks y PostgreSQL temporal; no se ejecutaron
 estas solicitudes contra Mercado Pago durante su preparación.
@@ -42,18 +43,18 @@ sanitizada: no hay flag para saltar esta defensa ni se infiere por APP_USR/TEST.
 Desde la raíz de discordia-billing:
 
 ```bash
-cp docs/examples/points-test.env.example .env.points-test
-chmod 600 .env.points-test
+export POINTS_TEST_ENV_FILE=.env
 ```
 
-Editar `.env.points-test`, que está ignorado por Git. No pegar secretos en comandos
-ni modificar `.env`:
+Agregar las variables al `.env` existente, sin reemplazar las de Premium.
+También se admite un archivo separado `.env.points-test`. No pegar secretos en comandos:
 
 ```dotenv
 POINTS_TEST_CONFIRM_SANDBOX=true
 POINTS_TEST_DATABASE_URL=postgresql://billing:TU_PASSWORD_LOCAL@localhost:5460/discordia_billing_points_test
 POINTS_TEST_ACCESS_TOKEN=TOKEN_COPIADO_DEL_ENTORNO_PRUEBA
 POINTS_TEST_COLLECTOR_ID=ID_DEL_VENDEDOR_MP_DE_PRUEBA
+POINTS_TEST_APPLICATION_ID=ID_APLICACION_MP_DE_PUNTOS
 POINTS_TEST_BACK_URL=https://example.com/points-test-return
 POINTS_TEST_TIMEOUT_MS=10000
 POINTS_TEST_INTENT_TTL_MINUTES=30
@@ -61,8 +62,9 @@ POINTS_TEST_INTENT_TTL_MINUTES=30
 
 Collector ID es un ID numérico de Mercado Pago, NO el UUID de Discordia ni el ID
 del comprador. backUrl es una URL HTTPS de retorno del navegador; no es un webhook.
-Puede usarse una URL HTTPS de desarrollo propia. No hace falta ngrok ni exponer
-Billing para esta etapa, porque no se reciben notificaciones de puntos.
+Puede usarse una URL HTTPS de desarrollo propia. El CLI no necesita ngrok;
+para probar webhooks sí hay que exponer el listener 4061 y configurar la aplicación
+como explica [el contrato de pagos](point-payments.md).
 
 El archivo puede seleccionarse con POINTS_TEST_ENV_FILE; por defecto se exige
 `.env.points-test`. Las variables específicas ya exportadas tienen prioridad.
@@ -179,10 +181,11 @@ relación con la compra, el vendedor, el importe y la moneda. Muestra estado rem
 separado del estado local; nunca imprime cuerpos completos ni datos del pagador.
 No realiza reconciliación ni modifica compras, intentos o checkouts.
 
-Es esperable que remoteOrderStatus cambie a processed mientras los estados locales
-continúen PENDING_PAYMENT/PENDING: todavía no hay verificación financiera de puntos,
-webhooks ni acreditación. No interpretar esta inspección como prueba de que Billing
-ya entregó puntos. Repetir inspect manualmente si el proveedor sigue procesando.
+Si no se habilitó el worker ni se ejecutó `reconcile`, remoteOrderStatus puede ser
+processed mientras la compra local sigue pendiente. `inspect` no acredita.
+Usar `npm run points:test -- reconcile UUID-COMPRA` para verificar y acreditar
+explícitamente; luego `balance UUID-USUARIO` y `ledger UUID-USUARIO` permiten
+comprobar que repetirlo no duplica la entrega. Véase [pagos](point-payments.md).
 
 Si no se guardó el ID remoto por un timeout, inspect falla claramente y pide recover;
 no busca/crea recursos por su cuenta. Los errores devuelven exit code distinto de cero.
@@ -199,5 +202,5 @@ node dist/test-point-checkout.js inspect UUID-COMPRA
 - No se leen ni reemplazan credenciales Premium y no se modifica su worker.
 - No se ejecutan compras automáticamente al iniciar Billing o al correr tests.
 - No se elimina la fixture ni la compra al terminar: conservar IDs para diagnóstico.
-- No se agregan endpoints, webhooks, pagos confirmados, ledger ni frontend.
+- Esta etapa agrega webhook/verificación y CLI; no agrega endpoints de compra ni frontend.
 - La suite automatizada usa MP simulado y PostgreSQL temporal, nunca este entorno real.

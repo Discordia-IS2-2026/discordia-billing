@@ -187,16 +187,26 @@ test('Orders recovery paginates using actual metadata and re-fetches authoritati
 
 test('points checkout configuration is opt-in and TTL is bounded, without enabling Premium notifications', () => {
   const env = { DATABASE_URL: 'postgresql://fake:fake@localhost/db' };
-  assert.deepEqual(loadConfig(env).points, { intentTtlMinutes: 30, checkoutCollectorId: null });
+  assert.deepEqual(loadConfig(env).points, {
+    intentTtlMinutes: 30,
+    checkoutCollectorId: null,
+    provider: null,
+    payments: null,
+  });
   const configured = loadConfig({
     ...env,
     MERCADOPAGO_ACCESS_TOKEN: 'fake',
     MERCADOPAGO_BACK_URL: 'https://discordia.example',
     POINTS_CHECKOUT_ENABLED: 'true',
-    POINTS_MERCADOPAGO_COLLECTOR_ID: '123',
+    MERCADOPAGO_POINTS_COLLECTOR_ID: '123',
+    MERCADOPAGO_POINTS_ACCESS_TOKEN: 'points-test-token',
+    MERCADOPAGO_POINTS_BACK_URL: 'https://example.com/points',
     POINTS_INTENT_TTL_MINUTES: '15',
   });
-  assert.deepEqual(configured.points, { intentTtlMinutes: 15, checkoutCollectorId: '123' });
+  assert.equal(configured.points.intentTtlMinutes, 15);
+  assert.equal(configured.points.checkoutCollectorId, '123');
+  assert.equal(configured.points.provider?.accessToken, 'points-test-token');
+  assert.equal(configured.points.payments, null);
   assert.equal(configured.premium, null);
   for (const extra of [
     { POINTS_INTENT_TTL_MINUTES: '0' },

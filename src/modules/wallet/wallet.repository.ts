@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { LedgerEntry, Prisma, PrismaClient, Wallet } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import { WalletError } from './wallet.errors.js';
-import { checkBalance } from './wallet.validation.js';
-import type { MovementResult, ValidatedMovement, WalletStore } from './wallet.types.js';
+import { checkBalance, validateMovement } from './wallet.validation.js';
+import type {
+  MovementResult,
+  ValidatedMovement,
+  WalletStore,
+  WalletMovementInput,
+} from './wallet.types.js';
 
 export class WalletRepository implements WalletStore {
   constructor(private readonly db: PrismaClient) {}
@@ -51,29 +56,36 @@ export class WalletRepository implements WalletStore {
     return { entry, replayed: true };
   }
 
+  // Composition port: caller owns the transaction; never opens a nested transaction.
+  async applyInTransaction(
+    tx: Prisma.TransactionClient,
+    movement: WalletMovementInput,
+  ): Promise<MovementResult> {
+    const input = validateMovement(movement);
+    const previous = await this.replay(tx, input);
+    if (previous) return previous;
+    const wallet = await this.lock(tx, input.userId);
+    const balanceAfter = checkBalance(wallet.balance, wallet.version, input.delta);
+    // The AFTER INSERT trigger advances the wallet in THIS transaction.
+    const entry: LedgerEntry = await tx.ledgerEntry.create({
+      data: {
+        walletId: wallet.id,
+        type: input.type,
+        delta: input.delta,
+        originType: input.originType,
+        originId: input.originId,
+        reason: input.reason,
+        actorId: input.actorId,
+        version: wallet.version + 1n,
+        balanceAfter,
+      },
+    });
+    return { entry, replayed: false };
+  }
+
   async apply(input: ValidatedMovement): Promise<MovementResult> {
     try {
-      return await serializableTransaction(this.db, async (tx) => {
-        const previous = await this.replay(tx, input);
-        if (previous) return previous;
-        const wallet = await this.lock(tx, input.userId);
-        const balanceAfter = checkBalance(wallet.balance, wallet.version, input.delta);
-        // The AFTER INSERT trigger advances the wallet in THIS transaction.
-        const entry: LedgerEntry = await tx.ledgerEntry.create({
-          data: {
-            walletId: wallet.id,
-            type: input.type,
-            delta: input.delta,
-            originType: input.originType,
-            originId: input.originId,
-            reason: input.reason,
-            actorId: input.actorId,
-            version: wallet.version + 1n,
-            balanceAfter,
-          },
-        });
-        return { entry, replayed: false };
-      });
+      return await serializableTransaction(this.db, (tx) => this.applyInTransaction(tx, input));
     } catch (error) {
       // A global origin race can involve DIFFERENT wallets. Read only after rollback;
       // the losing transaction's wallet creation and trigger effects cannot survive.

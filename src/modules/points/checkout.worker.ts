@@ -9,6 +9,7 @@ export class PointCheckoutWorker {
     private readonly service: { tick(): Promise<void> },
     private readonly logger: Logger,
     private readonly intervalMs = 10000,
+    private readonly operation = 'points.checkout.worker',
   ) {}
 
   start() {
@@ -20,8 +21,8 @@ export class PointCheckoutWorker {
           .tick()
           .catch((error: unknown) => {
             this.logger.error(
-              { operation: 'points.checkout.worker', ...checkoutFailure(error) },
-              'Point checkout recovery iteration failed',
+              { operation: this.operation, ...checkoutFailure(error) },
+              'Point worker iteration failed',
             );
           })
           .finally(() => {

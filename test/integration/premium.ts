@@ -290,6 +290,80 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
       );
     },
   );
+  await t.test(
+    'reconciliation reuses contract/search data and skips matching immutable payments, but repairs missing periods and accepts late invoices',
+    async () => {
+      const f = await fixture();
+      const { invoice } = f.charge();
+      let contracts = 0,
+        invoiceGets = 0,
+        paymentGets = 0;
+      const originalContract = f.provider.getContract.bind(f.provider);
+      const originalInvoice = f.provider.getInvoice.bind(f.provider);
+      const originalPayment = f.provider.getPayment.bind(f.provider);
+      f.provider.getContract = async (id) => {
+        contracts++;
+        return originalContract(id);
+      };
+      f.provider.getInvoice = async (id) => {
+        invoiceGets++;
+        return originalInvoice(id);
+      };
+      f.provider.getPayment = async (id) => {
+        paymentGets++;
+        return originalPayment(id);
+      };
+      await f.service.reconcile(f.local.id);
+      await f.service.reconcile(f.local.id);
+      assert.equal(contracts, 2);
+      assert.equal(invoiceGets, 0);
+      assert.equal(paymentGets, 1);
+      const payment = await db.premiumPayment.findFirstOrThrow({
+        where: { subscriptionId: f.local.id },
+      });
+      await db.premiumPeriod.deleteMany({ where: { paymentId: payment.id } });
+      await f.service.reconcile(f.local.id);
+      assert.equal(paymentGets, 2);
+      assert.equal(await db.premiumPeriod.count({ where: { paymentId: payment.id } }), 1);
+      const contract = f.provider.contracts.get(f.local.providerSubscriptionId!)!;
+      // Use a newer watermark, then simulate the end of the seven-day late-payment grace.
+      contract.status = 'cancelled';
+      contract.updatedAt = new Date(Date.now() - 8 * 86400000);
+      await db.premiumSubscription.update({
+        where: { id: f.local.id },
+        data: { providerUpdatedAt: null },
+      });
+      await f.service.reconcile(f.local.id);
+      assert.ok(
+        (await db.premiumSubscription.findUniqueOrThrow({ where: { id: f.local.id } }))
+          .paymentReconcileClosedAt,
+      );
+      const late = f.charge(new Date(invoice.debitAt.getTime() + 32 * 86400000));
+      await f.service.process('subscription_authorized_payment', late.invoice.id);
+      assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 2);
+    },
+  );
+  await t.test(
+    'canceled contracts with unresolved invoices retain followup and eventually require review, not silent closure',
+    async () => {
+      const f = await fixture();
+      const { invoice } = f.charge();
+      invoice.paymentId = null;
+      const contract = f.provider.contracts.get(f.local.providerSubscriptionId!)!;
+      contract.status = 'cancelled';
+      contract.updatedAt = new Date(Date.now() - 8 * 86400000);
+      await f.service.reconcile(f.local.id);
+      assert.equal(
+        (await db.premiumSubscription.findUniqueOrThrow({ where: { id: f.local.id } }))
+          .paymentReconcileClosedAt,
+        null,
+      );
+      contract.updatedAt = new Date(Date.now() - 31 * 86400000);
+      await assert.rejects(f.service.reconcile(f.local.id), {
+        code: 'PREMIUM_FOLLOWUP_REQUIRES_REVIEW',
+      });
+    },
+  );
 
   await t.test(
     'provider watermark rejects old snapshots and fences concurrent out-of-order status updates',
@@ -487,8 +561,8 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
         where: { id: f.local.id },
         data: { nextPaymentReconcileAt: new Date(0) },
       });
-      const originalGet = f.provider.getInvoice.bind(f.provider);
-      f.provider.getInvoice = async () => {
+      const originalGet = f.provider.getPayment.bind(f.provider);
+      f.provider.getPayment = async () => {
         throw new SubscriptionProviderError('UNKNOWN', 'MP_RATE_LIMITED', true, 429);
       };
       const received = await repository.receive('subscription_authorized_payment', invoice.id);
@@ -526,7 +600,7 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
         maxProcessingAttempts,
       );
       assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 0);
-      f.provider.getInvoice = originalGet;
+      f.provider.getPayment = originalGet;
       await f.service.reconcile(f.local.id);
       await repository.retryBlockedNotifications(f.local.id);
       await worker.tick();

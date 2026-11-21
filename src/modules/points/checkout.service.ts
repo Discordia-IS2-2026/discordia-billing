@@ -27,7 +27,13 @@ class CheckoutFailure extends Error {
 
 export function checkoutFailure(error: unknown) {
   if (error instanceof SubscriptionProviderError)
-    return { code: error.code, retryable: error.retryable, httpStatus: error.httpStatus };
+    return {
+      code: error.code,
+      retryable: error.retryable,
+      httpStatus: error.httpStatus,
+      ...(error.diagnostic ? { diagnostic: error.diagnostic } : {}),
+      ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs } : {}),
+    };
   if (error instanceof CheckoutFailure) return { code: error.code, retryable: error.retryable };
   return { code: 'POINT_CHECKOUT_INTERNAL_ERROR', retryable: true };
 }

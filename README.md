@@ -1,5 +1,19 @@
 # Discordia Billing
 
+### Ciclo de verificación y límites del proveedor
+
+La migración aditiva `20261121000000_verification_lifecycle` incorpora cierre de
+seguimiento y cooldown HTTP compartido. Aplicarla antes del binario nuevo; no
+reescribe saldos, ledger, pagos, períodos ni bloqueos históricos. No se aplicó
+sobre bases habituales durante esta implementación.
+
+Puntos entregados sin revisión dejan de consultarse periódicamente; webhooks
+posteriores siguen detectando cobros adicionales. Pendientes sin resolver pasan
+a revisión a los 7 días del vencimiento. Premium evita lecturas históricas
+redundantes, acota el seguimiento de canceladas y respeta Retry-After con
+jitter/cooldown PostgreSQL. Detalles, ventanas y límites en
+[ADR 0007](docs/adr/0007-verification-lifecycle-and-provider-cooldown.md).
+
 Microservicio de monetización con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
 Incluye catálogo local, checkout alojado de Mercado Pago, recepción durable de notificaciones,
 verificación de cobros individuales y períodos Premium confirmados.

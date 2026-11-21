@@ -5,6 +5,7 @@ import type { TestContext } from 'node:test';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import type { FinancialPointOrder } from '../../src/infra/payments/point-payment-provider.js';
 import { SubscriptionProviderError } from '../../src/infra/payments/subscription-provider.js';
+import { MercadoPagoPointPaymentsProvider } from '../../src/infra/payments/mercado-pago-point-payments.provider.js';
 import { createLogger } from '../../src/logging/logger.js';
 import { PointCheckoutRepository } from '../../src/modules/points/checkout.repository.js';
 import { PointPaymentsRepository } from '../../src/modules/points/payments.repository.js';
@@ -156,6 +157,96 @@ export async function pointPaymentsTests(t: TestContext, db: PrismaClient) {
     db.ledgerEntry.findMany({
       where: { type: 'POINT_PURCHASE', originType: 'point.purchase', originId: id },
     });
+  for (const missingField of ['total_paid_amount', 'status_detail'])
+    await t.test(
+      `incomplete intermediate ${missingField} retries without writes to financial facts, then credits once`,
+      async () => {
+        const f = await fixture();
+        let complete = false;
+        const provider = new MercadoPagoPointPaymentsProvider(
+          'token',
+          settings,
+          1000,
+          async (url) =>
+            Response.json(
+              String(url).endsWith('/users/me')
+                ? { id: '123', site_id: 'MLA', tags: ['test_user'] }
+                : {
+                    id: f.order.id,
+                    type: 'online',
+                    processing_mode: 'manual',
+                    external_reference: f.purchase.id,
+                    user_id: '123',
+                    integration_data: { application_id: '456' },
+                    currency: 'ARS',
+                    total_amount: '100.00',
+                    total_paid_amount: complete
+                      ? '100.00'
+                      : missingField === 'total_paid_amount'
+                        ? null
+                        : '0.00',
+                    status: complete ? 'processed' : 'processing',
+                    status_detail: complete
+                      ? 'accredited'
+                      : missingField === 'status_detail'
+                        ? null
+                        : 'in_process',
+                    created_date: f.order.createdAt.toISOString(),
+                    last_updated_date: f.order.updatedAt.toISOString(),
+                    transactions: {
+                      payments: complete
+                        ? [
+                            {
+                              id: f.order.payments[0]!.id,
+                              amount: '100.00',
+                              paid_amount: '100.00',
+                              status: 'processed',
+                              status_detail: 'accredited',
+                            },
+                          ]
+                        : [],
+                    },
+                  },
+            ),
+        );
+        const service = new PointPaymentsService(
+          f.repository,
+          provider,
+          settings,
+          createLogger('silent'),
+        );
+        const before = await db.pointPurchase.findUniqueOrThrow({ where: { id: f.purchase.id } });
+        await assert.rejects(service.reconcile(f.purchase.id), {
+          code: 'MP_INCOMPLETE_POINT_FINANCIAL_RESPONSE',
+        });
+        assert.deepEqual(
+          await db.pointPurchase.findUniqueOrThrow({ where: { id: f.purchase.id } }),
+          before,
+        );
+        const checkout = await db.pointCheckout.findUniqueOrThrow({
+          where: { purchaseId: f.purchase.id },
+        });
+        assert.equal(checkout.verifyBlocked, false);
+        assert.equal(checkout.verifyErrorCode, 'MP_INCOMPLETE_POINT_FINANCIAL_RESPONSE');
+        assert.ok(checkout.nextVerifyAt.getTime() > Date.now());
+        assert.equal(await db.wallet.count({ where: { userId: f.purchase.userId } }), 0);
+        assert.equal((await entries(f.purchase.id)).length, 0);
+        assert.equal(await db.pointCharge.count({ where: { purchaseId: f.purchase.id } }), 0);
+        complete = true;
+        await service.reconcile(f.purchase.id);
+        await service.processOrder(f.order.id);
+        assert.equal((await entries(f.purchase.id)).length, 1);
+        assert.equal(
+          (await db.wallet.findUniqueOrThrow({ where: { userId: f.purchase.userId } })).balance,
+          100n,
+        );
+        const closed = await db.pointCheckout.findUniqueOrThrow({
+          where: { purchaseId: f.purchase.id },
+        });
+        assert.equal(closed.verifyErrorCode, null);
+        assert.ok(closed.verificationClosedAt);
+      },
+    );
   await t.test(
     'verified payment credits purchase, wallet, attempt and immutable ledger once under concurrent duplicate notifications/manual reads',
     async () => {
@@ -454,6 +545,72 @@ export async function pointPaymentsTests(t: TestContext, db: PrismaClient) {
       await f.service.reconcile(f.purchase.id);
       assert.equal((await entries(f.purchase.id)).length, 1);
       assert.equal((await f.repository.find(f.purchase.id))?.verifyBlocked, false);
+    },
+  );
+  await t.test(
+    'authoritative webhook heals parser block, closes credited followup and fences late failures; later extra payment still requires review',
+    async () => {
+      const f = await fixture();
+      const old = (await f.repository.claimVerification(f.purchase.id))!;
+      await f.repository.finishVerification(old, {
+        code: 'MP_INVALID_POINT_FINANCIAL_RESPONSE',
+        retryable: false,
+      });
+      assert.equal((await f.repository.find(f.purchase.id))!.verifyBlocked, true);
+      const active = (await f.repository.claimVerification(f.purchase.id))!;
+      await f.repository.receive(f.order.id);
+      await f.service.tick();
+      const healed = (await f.repository.find(f.purchase.id))!;
+      assert.equal(healed.verifyBlocked, false);
+      assert.equal(healed.verifyErrorCode, null);
+      assert.ok(healed.verificationClosedAt);
+      assert.equal(healed.verifyToken, null);
+      assert.equal(
+        (await f.repository.finishVerification(active, { code: 'MP_UNAVAILABLE', retryable: true }))
+          .count,
+        0,
+      );
+      assert.equal(await f.repository.claimVerification(), null);
+      await f.repository.receive(f.order.id);
+      await f.service.tick();
+      assert.equal((await entries(f.purchase.id)).length, 1);
+      f.order.updatedAt = new Date(f.order.updatedAt.getTime() + 1);
+      f.order.payments.push({ ...f.order.payments[0]!, id: `PAY-${randomUUID()}` });
+      f.order.paidMinor *= 2n;
+      await f.repository.receive(f.order.id);
+      await f.service.tick();
+      const reviewed = (await f.repository.find(f.purchase.id))!;
+      assert.equal(reviewed.verifyBlocked, true);
+      assert.equal(reviewed.verifyErrorCode, 'POINT_MULTIPLE_APPROVED_PAYMENTS');
+      assert.equal(reviewed.verificationClosedAt, null);
+      assert.equal((await entries(f.purchase.id)).length, 1);
+    },
+  );
+  await t.test(
+    'stale financial snapshots cannot heal a block; unresolved followups become review after seven days without reversing money',
+    async () => {
+      const f = await fixture();
+      await f.service.processOrder(f.order.id);
+      await db.pointCheckout.update({
+        where: { purchaseId: f.purchase.id },
+        data: { verifyBlocked: true, verifyErrorCode: 'REVIEW_SECURITY' },
+      });
+      f.order.updatedAt = new Date(f.order.updatedAt.getTime() - 1);
+      await f.service.processOrder(f.order.id);
+      assert.equal((await f.repository.find(f.purchase.id))!.verifyErrorCode, 'REVIEW_SECURITY');
+      assert.equal((await entries(f.purchase.id)).length, 1);
+      const pending = await fixture();
+      await pending.repository.stopOverdueFollowups(
+        new Date(pending.purchase.expiresAt.getTime() + 7 * 86400000 + 1),
+      );
+      const row = (await pending.repository.find(pending.purchase.id))!;
+      assert.equal(row.verifyBlocked, true);
+      assert.equal(row.verifyErrorCode, 'POINT_FOLLOWUP_REQUIRES_REVIEW');
+      assert.equal((await entries(pending.purchase.id)).length, 0);
+      // A late authoritative webhook can still settle this purchase after the horizon.
+      await pending.service.processOrder(pending.order.id);
+      assert.ok((await pending.repository.find(pending.purchase.id))!.verificationClosedAt);
+      assert.equal((await entries(pending.purchase.id)).length, 1);
     },
   );
   await t.test(

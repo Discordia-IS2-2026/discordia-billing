@@ -201,6 +201,7 @@ export class CancellationRepository {
     mode: 'failed' | 'pending' | 'review',
     failureStatus = 502,
     now = new Date(),
+    retryAfterMs = 0,
   ) {
     const review =
       mode === 'review' || (mode === 'pending' && job.attempts >= cancellationMaxAttempts);
@@ -214,7 +215,14 @@ export class CancellationRepository {
         leaseUntil: null,
         ...(mode === 'failed' ? { mutationDispatched: false } : {}),
         nextAttemptAt: new Date(
-          now.getTime() + (review ? 21600000 : cancellationBackoff(job.attempts)),
+          now.getTime() +
+            Math.max(
+              retryAfterMs > 0
+                ? retryAfterMs +
+                    Math.round(Math.random() * Math.min(5000, Math.max(1000, retryAfterMs * 0.1)))
+                : 0,
+              review ? 21600000 : cancellationBackoff(job.attempts),
+            ),
         ),
       },
     });

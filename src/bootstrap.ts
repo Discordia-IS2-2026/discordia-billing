@@ -5,6 +5,7 @@ import type { AppConfig } from './config/index.js';
 import type { DatabaseProbe } from './health/health.js';
 import { createDatabase } from './infra/database/prisma.js';
 import { createLogger } from './logging/logger.js';
+import { DatabaseProviderCooldown } from './infra/payments/provider-cooldown.js';
 import type { PrismaClient } from './generated/prisma/client.js';
 import { MercadoPagoPremiumProvider } from './infra/payments/mercado-pago-premium.provider.js';
 import { SubscriptionsService } from './modules/subscriptions/subscriptions.service.js';
@@ -51,7 +52,14 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
   const logger = dependencies.logger ?? createLogger(config.logLevel);
   const database = dependencies.database ?? createDatabase(config.database);
   const provider = config.mercadoPago
-    ? new MercadoPagoPremiumProvider(config.mercadoPago.accessToken, config.mercadoPago.timeoutMs)
+    ? new MercadoPagoPremiumProvider(
+        config.mercadoPago.accessToken,
+        config.mercadoPago.timeoutMs,
+        fetch,
+        database.client && config.premium
+          ? new DatabaseProviderCooldown(database.client, `premium:${config.premium.collectorId}`)
+          : undefined,
+      )
     : null;
   const points = database.client
     ? new PointsService(new PointsRepository(database.client, config.points.intentTtlMinutes))

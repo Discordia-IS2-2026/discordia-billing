@@ -29,6 +29,15 @@ export class PointPaymentsService {
     )
       throw new PointPaymentFailure('POINT_ORDER_IDENTITY_MISMATCH');
     const result = await this.repository.apply(order, this.settings.collectorId);
+    if (!result.stale && (result.credited || result.review))
+      this.logger.info(
+        {
+          operation: 'points.payments.verified',
+          purchaseId: result.purchaseId,
+          followup: result.review ? 'review' : 'closed',
+        },
+        'Authoritative point verification completed',
+      );
     if (result.review)
       this.logger.warn(
         {
@@ -65,6 +74,16 @@ export class PointPaymentsService {
     }
   }
   async tick() {
+    const stopped = await this.repository.stopOverdueFollowups();
+    if (stopped.count)
+      this.logger.warn(
+        {
+          operation: 'points.payments.followup',
+          code: 'POINT_FOLLOWUP_REQUIRES_REVIEW',
+          count: stopped.count,
+        },
+        'Unresolved point followups require review',
+      );
     for (let i = 0; i < 3; i++) {
       const job = await this.repository.claimNotification();
       if (!job) break;

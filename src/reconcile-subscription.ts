@@ -6,6 +6,7 @@ import { SubscriptionsRepository } from './modules/subscriptions/subscriptions.r
 import { SubscriptionsService } from './modules/subscriptions/subscriptions.service.js';
 import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
 import { HttpError } from './http/errors.js';
+import { DatabaseProviderCooldown } from './infra/payments/provider-cooldown.js';
 
 const main = async () => {
   const [id, providerId, extra] = process.argv.slice(2);
@@ -17,7 +18,14 @@ const main = async () => {
   try {
     const service = new SubscriptionsService(
       new SubscriptionsRepository(db.client),
-      new MercadoPagoProvider(config.mercadoPago.accessToken, config.mercadoPago.timeoutMs),
+      new MercadoPagoProvider(
+        config.mercadoPago.accessToken,
+        config.mercadoPago.timeoutMs,
+        fetch,
+        config.premium
+          ? new DatabaseProviderCooldown(db.client, `premium:${config.premium.collectorId}`)
+          : undefined,
+      ),
       config.mercadoPago.backUrl,
     );
     await service.reconcile(id, providerId);

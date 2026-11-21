@@ -51,7 +51,14 @@ export class CancellationService {
     )
       ? 409
       : 502;
-    await this.repository.finish(job, failure.code, mode, failureStatus);
+    await this.repository.finish(
+      job,
+      failure.code,
+      mode,
+      failureStatus,
+      new Date(),
+      'retryAfterMs' in failure ? (failure.retryAfterMs ?? 0) : 0,
+    );
     const context = {
       operation: 'premium.cancel',
       cancellationId: job.id,

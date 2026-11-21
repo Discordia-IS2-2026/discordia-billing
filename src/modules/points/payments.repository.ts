@@ -218,6 +218,22 @@ export class PointPaymentsRepository {
               paymentSnapshotHash: hash,
             },
           });
+        // Fresh, identity/terms-checked evidence fences ALL previous verifier completions.
+        // A successful webhook can heal an obsolete parser/network block, but never
+        // erase financial review or a newer provider watermark (handled above).
+        const review = purchase.paymentReviewRequired || !!reviewCode;
+        await tx.pointCheckout.update({
+          where: { id: checkout.id },
+          data: {
+            verifyToken: null,
+            verifyUntil: null,
+            verifyAttempts: 0,
+            verifyBlocked: review,
+            verifyErrorCode: review ? (reviewCode ?? purchase.paymentReviewCode) : null,
+            verificationClosedAt: entryId && !review ? now : null,
+            nextVerifyAt: new Date(now.getTime() + (purchase.expiresAt <= now ? 21600000 : 900000)),
+          },
+        });
         return {
           purchaseId: purchase.id,
           stale: false,
@@ -280,9 +296,27 @@ export class PointPaymentsRepository {
       >`UPDATE "PointCheckout" SET "verifyToken"=${token}::uuid,"verifyUntil"=${new Date(now.getTime() + 300000)},"verifyAttempts"=CASE WHEN ${!!purchaseId} THEN 1 ELSE "verifyAttempts"+1 END
         WHERE id=(SELECT id FROM "PointCheckout" WHERE ("providerOrderId" IS NOT NULL OR "verifiedOrderId" IS NOT NULL)
         AND (${purchaseId ?? null}::uuid IS NULL OR "purchaseId"=${purchaseId ?? null}::uuid)
-        AND (${!!purchaseId} OR (NOT "verifyBlocked" AND "nextVerifyAt"<=${now})) AND ("verifyUntil" IS NULL OR "verifyUntil"<=${now})
+        AND (${!!purchaseId} OR (NOT "verifyBlocked" AND "verificationClosedAt" IS NULL AND "nextVerifyAt"<=${now})) AND ("verifyUntil" IS NULL OR "verifyUntil"<=${now})
         ORDER BY "nextVerifyAt",id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`;
       return rows[0] ? tx.pointCheckout.findUniqueOrThrow({ where: { id: rows[0].id } }) : null;
+    });
+  }
+  // Seven-day late-payment window after local expiry; unresolved work is retained
+  // for operator review, never silently treated as unpaid or used to reverse credit.
+  async stopOverdueFollowups(now = new Date()) {
+    return this.db.pointCheckout.updateMany({
+      where: {
+        verificationClosedAt: null,
+        verifyBlocked: false,
+        OR: [{ verifyUntil: null }, { verifyUntil: { lte: now } }],
+        purchase: { creditedAt: null, expiresAt: { lt: new Date(now.getTime() - 7 * 86400000) } },
+      },
+      data: {
+        verifyBlocked: true,
+        verifyErrorCode: 'POINT_FOLLOWUP_REQUIRES_REVIEW',
+        verifyToken: null,
+        verifyUntil: null,
+      },
     });
   }
   finishVerification(

@@ -256,6 +256,12 @@ export async function runPointsCommand(
       localStateUpdated: false,
       accreditationImplemented: true,
       creditedAt: row.purchase.creditedAt,
+      verification: {
+        closedAt: row.verificationClosedAt,
+        blocked: row.verifyBlocked,
+        errorCode: row.verifyErrorCode,
+        nextAt: row.nextVerifyAt,
+      },
       reviewRequired: row.purchase.paymentReviewRequired,
     },
   };

@@ -1,5 +1,16 @@
 # Premium: notificaciones, cobros y períodos
 
+## Seguimiento acotado y HTTP 429
+
+Ver [ADR 0007](../adr/0007-verification-lifecycle-and-provider-cooldown.md).
+La reconciliación reutiliza contrato y cuotas de la búsqueda; omite GET de pagos
+históricos solo si coinciden pago/cuota, condiciones y período persistidos.
+Cuotas sin confirmación siguen verificándose. Canceladas: cada 6 horas; tras 7
+días sin cuotas pendientes se cierra el barrido. Con pendientes a los 30 días se
+requiere revisión. Webhooks posteriores siguen admitidos y no se revoca cobertura
+pagada. Los 429 respetan Retry-After, jitter y cooldown PostgreSQL entre procesos.
+El inspector solo lee ese cooldown, sin escrituras.
+
 ## Contrato y límite de confianza
 
 `POST /billing/webhooks/mercadopago` no requiere JWT. El listener dedicado

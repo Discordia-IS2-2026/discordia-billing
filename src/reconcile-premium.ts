@@ -8,6 +8,7 @@ import { PremiumRepository } from './modules/premium/premium.repository.js';
 import { PremiumService } from './modules/premium/premium.service.js';
 import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
 import { processingFailure } from './modules/premium/premium.errors.js';
+import { DatabaseProviderCooldown } from './infra/payments/provider-cooldown.js';
 
 const main = async () => {
   const [id, extra] = process.argv.slice(2);
@@ -20,6 +21,8 @@ const main = async () => {
     const provider = new MercadoPagoPremiumProvider(
       config.mercadoPago.accessToken,
       config.mercadoPago.timeoutMs,
+      fetch,
+      new DatabaseProviderCooldown(db.client, `premium:${config.premium.collectorId}`),
     );
     const subscriptions = new SubscriptionsService(
       new SubscriptionsRepository(db.client),

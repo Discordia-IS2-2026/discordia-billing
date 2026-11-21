@@ -1,6 +1,7 @@
 import type {
   PremiumPaymentProvider,
   RemoteContract,
+  RemoteInvoice,
 } from '../../infra/payments/premium-payment-provider.js';
 import type { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import type {
@@ -12,6 +13,7 @@ import { periodEnd } from './premium-periods.js';
 import { PremiumProcessingError } from './premium.errors.js';
 import { providerInvoices } from './premium-invoices.js';
 import { assertContractTerms } from './premium-contract.js';
+import type { PremiumSubscription } from '../../generated/prisma/client.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,15 +62,28 @@ export class PremiumService {
     if (contract.id !== invoice.subscriptionId)
       throw new PremiumProcessingError('PAYMENT_SUBSCRIPTION_MISMATCH');
     const local = await this.verifiedContract(contract);
+    await this.verifyKnownInvoice(invoice, local);
+  }
+
+  private assertInvoice(invoice: RemoteInvoice, local: PremiumSubscription) {
     if (
+      invoice.subscriptionId !== local.providerSubscriptionId ||
       invoice.amountMinor !== local.amountMinor ||
       invoice.currency !== local.currency ||
       (invoice.externalReference !== null && invoice.externalReference !== local.id)
     )
       throw new PremiumProcessingError('PAYMENT_TERMS_MISMATCH');
-    if (!invoice.paymentId) return; // Scheduling/authorization alone is not money.
+  }
+
+  private async verifyKnownInvoice(
+    invoice: RemoteInvoice,
+    local: PremiumSubscription,
+  ): Promise<boolean> {
+    this.assertInvoice(invoice, local);
+    if (!invoice.paymentId) return true; // Scheduling/authorization alone is not money.
     const payment = await this.provider.getPayment(invoice.paymentId);
-    if (payment.status !== 'approved') return;
+    if (payment.status !== 'approved')
+      return !['rejected', 'cancelled', 'refunded'].includes(payment.status);
     if (
       !payment.captured ||
       !payment.approvedAt ||
@@ -88,7 +103,7 @@ export class PremiumService {
     }
     await this.repository.record({
       subscriptionId: local.id,
-      providerSubscriptionId: contract.id,
+      providerSubscriptionId: invoice.subscriptionId,
       providerInvoiceId: invoice.id,
       providerPaymentId: payment.id,
       amountMinor: payment.amountMinor,
@@ -97,11 +112,21 @@ export class PremiumService {
       startsAt: invoice.debitAt,
       endsAt,
     });
+    return false;
   }
 
   private async invoices(filter: { subscriptionId?: string; paymentId?: string }) {
-    for await (const invoice of providerInvoices(this.provider, filter))
-      await this.verifyInvoice(invoice.id);
+    const contracts = new Map<string, PremiumSubscription>();
+    for await (const invoice of providerInvoices(this.provider, filter)) {
+      let local = contracts.get(invoice.subscriptionId);
+      if (!local) {
+        local = await this.verifiedContract(
+          await this.provider.getContract(invoice.subscriptionId),
+        );
+        contracts.set(invoice.subscriptionId, local);
+      }
+      await this.verifyKnownInvoice(invoice, local);
+    }
   }
 
   private async reconcileContract(
@@ -110,8 +135,40 @@ export class PremiumService {
     claim?: ReconciliationClaim,
   ) {
     const local = await this.verifiedContract(contract, expectedId);
-    await this.invoices({ subscriptionId: contract.id });
-    await this.repository.reconciliationComplete(local.id, claim);
+    // One authoritative contract and one local fact snapshot per operation.
+    // Search already returns parsed invoice terms; do not GET every invoice again.
+    const recorded = await this.repository.db.premiumPayment.findMany({
+      where: { subscriptionId: local.id },
+      include: { period: true },
+    });
+    const facts = new Map(recorded.map((p) => [p.providerInvoiceId, p]));
+    let unresolved = false;
+    for await (const invoice of providerInvoices(this.provider, { subscriptionId: contract.id })) {
+      this.assertInvoice(invoice, local);
+      const fact = facts.get(invoice.id);
+      if (
+        fact &&
+        fact.providerPaymentId === invoice.paymentId &&
+        fact.amountMinor === invoice.amountMinor &&
+        fact.currency === invoice.currency &&
+        fact.period?.startsAt.getTime() === invoice.debitAt.getTime() &&
+        fact.period.endsAt.getTime() ===
+          periodEnd(invoice.debitAt, local.frequency, local.interval).getTime()
+      )
+        continue;
+      unresolved = (await this.verifyKnownInvoice(invoice, local)) || unresolved;
+    }
+    const now = new Date();
+    const canceledAge = now.getTime() - contract.updatedAt.getTime();
+    if (contract.status === 'cancelled' && unresolved && canceledAge > 30 * 86400000)
+      throw new PremiumProcessingError('PREMIUM_FOLLOWUP_REQUIRES_REVIEW');
+    await this.repository.reconciliationComplete(
+      local.id,
+      claim,
+      now,
+      contract.status === 'cancelled' && !unresolved && canceledAge >= 7 * 86400000,
+      contract.status === 'cancelled' ? 21600000 : 900000,
+    );
   }
 
   async reconcile(subscriptionId: string, claim?: ReconciliationClaim) {

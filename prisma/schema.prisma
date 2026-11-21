@@ -51,6 +51,12 @@ enum PremiumSubscriptionStatus {
   FAILED
 }
 
+// Application-scoped HTTP throttle; contains no access tokens or financial data.
+model ProviderCooldown {
+  key   String   @id @db.VarChar(128)
+  until DateTime @db.Timestamptz(3)
+}
+
 model SubscriptionPlan {
   id            String                @id @default(uuid()) @db.Uuid
   code          String                @unique @db.VarChar(64)
@@ -95,6 +101,7 @@ model PremiumSubscription {
   paymentReconcileBlocked   Boolean                   @default(false)
   paymentReconcileErrorCode String?                   @db.VarChar(64)
   paymentReconcileToken     String?                   @db.Uuid
+  paymentReconcileClosedAt  DateTime?                 @db.Timestamptz(3)
   payments                  PremiumPayment[]
   cancellation              PremiumCancellation?
 
@@ -326,35 +333,36 @@ enum PointCheckoutStatus {
 
 // Durable order creation plus independently leased financial verification schedule.
 model PointCheckout {
-  id                  String              @id @default(uuid()) @db.Uuid
-  purchaseId          String              @unique @db.Uuid
-  purchase            PointPurchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  paymentId           String              @unique @db.Uuid
-  payment             PointPayment        @relation(fields: [paymentId, purchaseId], references: [id, purchaseId], onDelete: Restrict, onUpdate: Restrict)
-  status              PointCheckoutStatus @default(PREPARED)
-  providerOrderId     String?             @unique @db.VarChar(128)
-  checkoutUrl         String?             @db.VarChar(2048)
-  providerStatus      String?             @db.VarChar(64)
-  backUrl             String              @db.VarChar(2048)
-  collectorId         String              @db.VarChar(30)
-  expirationSeconds   Int
-  dispatchedAt        DateTime?           @db.Timestamptz(3)
-  leaseToken          String?             @db.Uuid
-  leaseUntil          DateTime?           @db.Timestamptz(3)
-  attempts            Int                 @default(0)
-  nextAttemptAt       DateTime            @default(now()) @db.Timestamptz(3)
-  lastErrorCode       String?             @db.VarChar(64)
-  createdAt           DateTime            @default(now()) @db.Timestamptz(3)
-  updatedAt           DateTime            @updatedAt @db.Timestamptz(3)
-  verifiedOrderId     String?             @unique @db.VarChar(128)
-  providerUpdatedAt   DateTime?           @db.Timestamptz(3)
-  paymentSnapshotHash String?             @db.Char(64)
-  nextVerifyAt        DateTime            @default(now()) @db.Timestamptz(3)
-  verifyAttempts      Int                 @default(0)
-  verifyBlocked       Boolean             @default(false)
-  verifyToken         String?             @db.Uuid
-  verifyUntil         DateTime?           @db.Timestamptz(3)
-  verifyErrorCode     String?             @db.VarChar(64)
+  id                   String              @id @default(uuid()) @db.Uuid
+  purchaseId           String              @unique @db.Uuid
+  purchase             PointPurchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paymentId            String              @unique @db.Uuid
+  payment              PointPayment        @relation(fields: [paymentId, purchaseId], references: [id, purchaseId], onDelete: Restrict, onUpdate: Restrict)
+  status               PointCheckoutStatus @default(PREPARED)
+  providerOrderId      String?             @unique @db.VarChar(128)
+  checkoutUrl          String?             @db.VarChar(2048)
+  providerStatus       String?             @db.VarChar(64)
+  backUrl              String              @db.VarChar(2048)
+  collectorId          String              @db.VarChar(30)
+  expirationSeconds    Int
+  dispatchedAt         DateTime?           @db.Timestamptz(3)
+  leaseToken           String?             @db.Uuid
+  leaseUntil           DateTime?           @db.Timestamptz(3)
+  attempts             Int                 @default(0)
+  nextAttemptAt        DateTime            @default(now()) @db.Timestamptz(3)
+  lastErrorCode        String?             @db.VarChar(64)
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+  verifiedOrderId      String?             @unique @db.VarChar(128)
+  providerUpdatedAt    DateTime?           @db.Timestamptz(3)
+  paymentSnapshotHash  String?             @db.Char(64)
+  nextVerifyAt         DateTime            @default(now()) @db.Timestamptz(3)
+  verifyAttempts       Int                 @default(0)
+  verifyBlocked        Boolean             @default(false)
+  verifyToken          String?             @db.Uuid
+  verifyUntil          DateTime?           @db.Timestamptz(3)
+  verifyErrorCode      String?             @db.VarChar(64)
+  verificationClosedAt DateTime?           @db.Timestamptz(3)
 
   @@unique([paymentId, purchaseId])
   @@index([status, nextAttemptAt, id])

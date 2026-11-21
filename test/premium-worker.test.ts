@@ -119,7 +119,7 @@ test('worker logs sanitized codes and distinguishes blocked jobs from scheduled 
   assert.equal(events[0]?.retryInMs, null);
   assert.equal(events[1]?.code, 'PREMIUM_INTERNAL_ERROR');
   assert.equal(events[1]?.outcome, 'retry_scheduled');
-  assert.equal(events[1]?.retryInMs, 20000);
+  assert.ok(Number(events[1]?.retryInMs) >= 15000 && Number(events[1]?.retryInMs) <= 20000);
   assert.equal(completed[0]?.[3], true);
   assert.equal(completed[1]?.[2], false);
   assert.doesNotMatch(lines.join('\n'), /super-secret|payer@example|raw-database/);

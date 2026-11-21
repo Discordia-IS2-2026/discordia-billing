@@ -61,8 +61,10 @@ o agotamiento bloquean el trabajo y dejan un código sanitizado para operación.
 Reiniciar recupera leases vencidos. Una notificación nueva abre otra generación.
 La reconciliación manual puede retomar una verificación bloqueada.
 
-Órdenes conocidas se consultan cada quince minutos, máximo tres por iteración de
-diez segundos, también después de una entrega para detectar pagos adicionales.
+La política original de barrido indefinido queda reemplazada por el
+[ADR 0007](0007-verification-lifecycle-and-provider-cooldown.md): cierre del barrido
+tras entrega confirmada sin revisión y ventanas acotadas para pendientes. Los
+webhooks posteriores siguen detectando pagos adicionales.
 La caducidad de la intención limita crear/pagar el checkout, no reconocer un pago
 confirmado tardíamente. Si la creación perdió su respuesta, el webhook puede unir
 el ID verificado a la intención despachada; no necesita inventar una URL ni repetir POST.

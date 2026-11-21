@@ -1,6 +1,10 @@
 import type { Logger } from 'pino';
 import type { PremiumService } from './premium.service.js';
-import { maxProcessingAttempts, processingFailure, retryDelay } from './premium.errors.js';
+import {
+  maxProcessingAttempts,
+  processingFailure,
+  processingRetryDelay,
+} from './premium.errors.js';
 
 export class PremiumWorker {
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -29,14 +33,24 @@ export class PremiumWorker {
         // Never log provider bodies, callback URLs, payer information or tokens.
         const failure = processingFailure(error);
         const blocked = !failure.retryable || notification.attempts >= maxProcessingAttempts;
-        await this.service.repository.finish(notification, failure.code, new Date(), blocked);
+        const delay = processingRetryDelay(
+          notification.attempts,
+          'retryAfterMs' in failure ? (failure.retryAfterMs ?? 0) : 0,
+        );
+        await this.service.repository.finish(
+          notification,
+          failure.code,
+          new Date(),
+          blocked,
+          delay,
+        );
         const context = {
           notificationId: notification.id,
           operation: 'premium.notification',
           ...failure,
           attempt: notification.attempts,
           outcome: blocked ? 'blocked' : 'retry_scheduled',
-          retryInMs: blocked ? null : retryDelay(notification.attempts),
+          retryInMs: blocked ? null : delay,
         };
         if (blocked) this.logger.error(context, 'Premium notification requires intervention');
         else this.logger.warn(context, 'Premium notification will be retried');
@@ -50,14 +64,24 @@ export class PremiumWorker {
       } catch (error) {
         const failure = processingFailure(error);
         const blocked = !failure.retryable || claim.attempts >= maxProcessingAttempts;
-        await this.service.repository.reconciliationFailed(claim, failure.code, blocked);
+        const delay = processingRetryDelay(
+          claim.attempts,
+          'retryAfterMs' in failure ? (failure.retryAfterMs ?? 0) : 0,
+        );
+        await this.service.repository.reconciliationFailed(
+          claim,
+          failure.code,
+          blocked,
+          new Date(),
+          delay,
+        );
         const context = {
           subscriptionId: claim.id,
           operation: 'premium.reconcile',
           ...failure,
           attempt: claim.attempts,
           outcome: blocked ? 'blocked' : 'retry_scheduled',
-          retryInMs: blocked ? null : retryDelay(claim.attempts),
+          retryInMs: blocked ? null : delay,
         };
         if (blocked) this.logger.error(context, 'Premium reconciliation requires intervention');
         else this.logger.warn(context, 'Premium reconciliation will be retried');

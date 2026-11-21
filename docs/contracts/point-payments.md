@@ -63,7 +63,28 @@ y generaciones bloqueadas de `PointOrderNotification`. Códigos en logs no inclu
 tokens, emails ni cuerpos financieros. Reconciliación periódica: quince minutos,
 hasta tres órdenes por tick; no depende del vencimiento del checkout.
 
-## CLI de prueba
+## CLI operativo sobre la base local habitual
+
+`npm run points -- ...` utiliza `DATABASE_URL` y `MERCADOPAGO_POINTS_*`, igual que
+el servidor HTTP y sus workers. No crea una base, no migra datos ni inicia workers
+Premium. Permite verificar Premium y Puntos en la misma base local. Para escrituras
+exige `POINTS_CLI_ALLOW_WRITES=true`, entorno no productivo, base local, modo de
+Puntos `false` y vendedor de prueba verificado; no admite mutaciones live.
+El [procedimiento completo](points-cli.md) incluye configuración y ejemplos.
+
+```bash
+npm run points -- packages
+npm run points -- inspect UUID-COMPRA
+npm run points -- reconcile UUID-COMPRA
+npm run points -- balance UUID-USUARIO
+npm run points -- ledger UUID-USUARIO
+```
+
+Este CLI y `points:test` comparten operaciones y servicios; no cambian las garantías
+de créditos únicos, leases, transacciones ni reintentos. La reconciliación modifica
+datos locales y puede acreditar. El resto de las consultas anteriores es read-only.
+
+## CLI de prueba aislado (opcional)
 
 Conservar `POINTS_TEST_*` y base de pruebas actuales. En el mismo `.env` agregar
 `POINTS_TEST_APPLICATION_ID` del token de prueba, y usar `export POINTS_TEST_ENV_FILE=.env`.

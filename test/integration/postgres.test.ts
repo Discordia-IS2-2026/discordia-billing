@@ -20,6 +20,7 @@ import { pointsTests } from './points.js';
 import { pointCheckoutTests } from './point-checkout.js';
 import { pointsSandboxTests } from './points-sandbox.js';
 import { pointPaymentsTests } from './point-payments.js';
+import { pointsCliTests } from './points-cli.js';
 
 test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000 }, async (t) => {
   assert.equal(process.env.BILLING_ISOLATED_POSTGRES, '1', 'Run npm run test:integration');
@@ -273,4 +274,5 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await pointCheckoutTests(t, database.client, url);
   await pointsSandboxTests(t, database.client);
   await pointPaymentsTests(t, database.client);
+  await pointsCliTests(t, database.client, url);
 });

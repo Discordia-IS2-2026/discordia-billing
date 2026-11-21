@@ -1,5 +1,10 @@
 # Prueba manual: Checkout Pro Orders, sin dinero real
 
+Para usar la **base habitual `discordia_billing`** con Premium y Puntos juntos,
+preferir [el CLI operativo `npm run points -- ...`](points-cli.md).
+Este documento conserva la alternativa aislada `points:test`, con su DB dedicada;
+no es un requisito de la integración normal ni de Mercado Pago.
+
 La herramienta `points:test` reutiliza PointsService, PointCheckoutService y el
 adaptador Orders existente. No inicia servidor HTTP ni workers y no usa las
 credenciales de Premium como fallback. Solo el nuevo comando explícito `reconcile`

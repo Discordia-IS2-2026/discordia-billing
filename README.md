@@ -195,12 +195,25 @@ Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
 [ADR 0005](docs/adr/0005-point-checkout-pro-orders.md). Recuperación operativa:
 `npm run points:reconcile-checkout -- UUID-DE-COMPRA-LOCAL` (escribe estado local, no crea orders).
 
-Para validar manualmente contra **Mercado Pago de prueba**, usar `npm run points:test -- check`
+Para probar Premium y Puntos sobre la **misma base local `discordia_billing`**, usar
+`npm run points -- ...`. Consume `DATABASE_URL` y `MERCADOPAGO_POINTS_*` del `.env`
+habitual, sin configurar otra base ni modificar las credenciales Premium.
+El [procedimiento operativo completo](docs/contracts/points-cli.md) explica paquete,
+compra, checkout, webhook, reconciliación, saldo y ledger. Las escrituras requieren
+`POINTS_CLI_ALLOW_WRITES=true`, entorno no productivo, base local y vendedor sandbox
+verificado; nunca se habilitan pagos reales por este CLI. `packages`, `balance` y
+`ledger` son de lectura y no necesitan consultar Mercado Pago.
+
+`points:test` se conserva como alternativa **aislada** opcional. Reutiliza las mismas
+operaciones y servicios, pero exige su propia configuración, base terminada en
+`points_test` y fixture de catálogo. Ver `npm run points:test -- check`
 y el [procedimiento aislado](docs/contracts/point-checkout-manual-test.md): archivo
 `.env.points-test` o el mismo `.env` con `POINTS_TEST_ENV_FILE=.env`, credenciales separadas
 de Premium y base terminada en `points_test`.
 El CLI prepara paquete/intención/checkout y ofrece una inspección remota de solo lectura.
 Antes de escribir exige verificar por GET que el vendedor sea una cuenta de prueba.
+No se copian compras, wallets ni movimientos entre estas bases. Los registros nuevos
+del CLI normal quedan en la base habitual; el ledger no tiene borrado de prueba.
 
 La etapa 4 agrega webhook HMAC independiente de puntos en
 `POST /billing/webhooks/mercadopago/points` (listener público 4061), inbox persistente,

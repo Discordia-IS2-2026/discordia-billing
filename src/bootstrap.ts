@@ -27,6 +27,8 @@ import { PointCheckoutWorker } from './modules/points/checkout.worker.js';
 import { MercadoPagoPointPaymentsProvider } from './infra/payments/mercado-pago-point-payments.provider.js';
 import { PointPaymentsRepository } from './modules/points/payments.repository.js';
 import { PointPaymentsService } from './modules/points/payments.service.js';
+import { PublicPointsRepository } from './modules/points/public.repository.js';
+import { PublicPointsService } from './modules/points/public.service.js';
 import {
   PointNotificationsController,
   pointsNotificationPath,
@@ -131,6 +133,14 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     pointNotifications,
     premium,
     cancellations: dependencies.cancellations ?? cancellationService,
+    points:
+      database.client && points
+        ? new PublicPointsService(
+            new PublicPointsRepository(database.client),
+            points,
+            pointCheckouts ?? null,
+          )
+        : undefined,
   });
   // Only expose this listener through ngrok. The private application trusts
   // Gateway identity headers and must NOT be published as an unauthenticated API.

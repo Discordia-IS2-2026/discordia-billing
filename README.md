@@ -61,7 +61,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-Existen módulos internos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), sin boosts ni API pública de compras. La migración inicial
+Existen módulos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), sin boosts. La API de usuario se documenta en [Puntos HTTP](docs/contracts/points-http.md). La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -190,7 +190,7 @@ Las intenciones vencen en 30 minutos configurables y la order recibe el tiempo r
 se excluye efectivo, se guarda order ID/URL y las operaciones inciertas se recuperan
 por consultas con leases/backoff, sin repetir el POST ni acreditar puntos.
 Habilitación explícita `POINTS_CHECKOUT_ENABLED=true` y configuración `MERCADOPAGO_POINTS_*`;
-por defecto no se ejecuta el worker de puntos. No hay endpoints públicos de puntos aún.
+por defecto no se ejecuta el worker de puntos. Las APIs de Puntos requieren identidad Gateway.
 Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
 [ADR 0005](docs/adr/0005-point-checkout-pro-orders.md). Recuperación operativa:
 `npm run points:reconcile-checkout -- UUID-DE-COMPRA-LOCAL` (escribe estado local, no crea orders).
@@ -219,9 +219,24 @@ La etapa 4 agrega webhook HMAC independiente de puntos en
 `POST /billing/webhooks/mercadopago/points` (listener público 4061), inbox persistente,
 verificación autoritativa de Orders, pagos aprobados y acreditación atómica única
 al wallet/ledger. Incluye reconciliación automática y manual; dos pagos aprobados
-se conservan y requieren revisión, sin segunda entrega. No hay frontend ni endpoints
-públicos de compra. Configuración, CLI y límites en
+se conservan y requieren revisión, sin segunda entrega. No hay frontend de Puntos.
+Configuración, CLI y límites en
 [pagos de puntos](docs/contracts/point-payments.md) y [ADR 0006](docs/adr/0006-point-order-verification-and-credit.md).
+
+### API de Puntos (listener privado 4060, vía Gateway)
+
+- `GET /billing/point-packages`: catálogo habilitado.
+- `POST /billing/me/point-purchases`: body `{ "packageId": "uuid" }` y
+  `Idempotency-Key` obligatoria; 201/200/202 con compra y checkout explícitos.
+- `GET /billing/me/point-purchases/:purchaseId`: compra propia, sin consulta remota.
+- `GET /billing/me/wallet`: saldo propio; consultar no crea una wallet.
+- `GET /billing/me/wallet/movements?limit=50&cursor=1`: ledger propio por versión.
+
+Swagger `/docs` incluye estos contratos. No hay acreditaciones por POST o redirect.
+El proxy/JWT genérico de Gateway ya cubre `/billing`; el rate limit específico por
+usuario (recomendado 5/minuto, burst 5) **requiere un cambio posterior en Gateway**
+antes de habilitar compras públicamente. Billing no implementa ese limiter.
+Ver [contrato HTTP y prueba sandbox](docs/contracts/points-http.md).
 
 La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.

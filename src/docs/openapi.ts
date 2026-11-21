@@ -5,6 +5,7 @@ import {
 import { premiumPaths } from '../modules/premium/premium.openapi.js';
 import { cancellationPaths } from '../modules/subscriptions/cancellation.openapi.js';
 import { pointPaymentPaths } from '../modules/points/payments.openapi.js';
+import { publicPointPaths, publicPointSchemas } from '../modules/points/public.openapi.js';
 
 const healthSchema = {
   type: 'object',
@@ -39,13 +40,14 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Internal points catalog, wallet/ledger and verified Orders fulfillment; no public points purchase endpoints or boosts. Domain authentication belongs to Gateway on a private network. Premium and Points notifications use independent authentication on the public notifications-only listener.',
+      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Authenticated points catalog, hosted purchases, own wallet/ledger and verified Orders fulfillment; no boosts. Domain authentication belongs to Gateway on a private network. Premium and Points notifications use independent authentication on the public notifications-only listener.',
   },
   paths: {
     ...subscriptionPaths,
     ...premiumPaths,
     ...cancellationPaths,
     ...pointPaymentPaths,
+    ...publicPointPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',
@@ -124,6 +126,7 @@ export const openApi = {
     },
     schemas: {
       ...subscriptionSchemas,
+      ...publicPointSchemas,
       ProblemDetails: {
         type: 'object',
         required: ['type', 'title', 'status', 'detail', 'code', 'instance', 'requestId'],

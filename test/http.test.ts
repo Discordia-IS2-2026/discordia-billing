@@ -46,11 +46,16 @@ test('HTTP exposes health/docs, reports database failure and preserves Problem D
   const contract = (await spec.json()) as { openapi: string; paths: Record<string, unknown> };
   assert.equal(contract.openapi, '3.0.3');
   assert.deepEqual(Object.keys(contract.paths).sort(), [
+    '/billing/me/point-purchases',
+    '/billing/me/point-purchases/{purchaseId}',
     '/billing/me/premium/benefits',
     '/billing/me/premium/subscription',
     '/billing/me/premium/subscription/cancel',
     '/billing/me/premium/subscriptions',
+    '/billing/me/wallet',
+    '/billing/me/wallet/movements',
     '/billing/plans',
+    '/billing/point-packages',
     '/billing/users/premium-badges',
     '/billing/users/{userId}/premium-badge',
     '/billing/webhooks/mercadopago',

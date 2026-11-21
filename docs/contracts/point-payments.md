@@ -1,5 +1,8 @@
 # Puntos: notificaciones, verificación y entrega
 
+Las consultas y compras autenticadas posteriores están documentadas en
+[Puntos HTTP](points-http.md); la verificación y acreditación siguen en estos workers.
+
 ## Configuración
 
 Usar una aplicación Mercado Pago **distinta de Premium** y configurar en el mismo

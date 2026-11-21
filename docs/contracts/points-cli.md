@@ -2,8 +2,8 @@
 
 `npm run points -- ...` permite probar Puntos junto con Premium en la base local
 habitual `discordia_billing`. Usa `loadConfig`, `DATABASE_URL` y los mismos servicios
-de compras, checkout, verificación y wallet/ledger. No hay HTTP público de compras,
-nuevo algoritmo de permisos, nuevas tablas ni migraciones para este CLI.
+de compras, checkout, verificación y wallet/ledger. Este CLI no agregó tablas ni
+migraciones. La API posterior se documenta en [Puntos HTTP](points-http.md).
 
 ## 1. Configurar el único `.env`
 
@@ -164,4 +164,4 @@ y la fuente de configuración. Los tests automatizados continúan usando Postgre
 temporal con datos efímeros y MP simulado, nunca ninguna de estas bases locales.
 
 No cambia Premium, idempotencia, exclusión de efectivo, expiración, reconciliación,
-inbox, ledger ni créditos únicos. No se agregan endpoints públicos, frontend o SDKs.
+inbox, ledger ni créditos únicos. El CLI no agrega frontend ni SDKs.

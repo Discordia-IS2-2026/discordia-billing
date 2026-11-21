@@ -21,6 +21,7 @@ import { CancellationRepository } from './modules/subscriptions/cancellation.rep
 import { CancellationService } from './modules/subscriptions/cancellation.service.js';
 import type { CancellationApi } from './modules/subscriptions/cancellation.controller.js';
 import { PointsRepository, PointsService } from './modules/points/index.js';
+import { seedPointPackages } from './modules/points/seed.js';
 import { MercadoPagoOrdersProvider } from './infra/payments/mercado-pago-orders.provider.js';
 import { PointCheckoutRepository } from './modules/points/checkout.repository.js';
 import { PointCheckoutService } from './modules/points/checkout.service.js';
@@ -198,6 +199,12 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
     pointPayments,
     start: async (): Promise<void> => {
       try {
+        if (database.client) {
+          // Migrations remain a deployment concern. Fail closed if the schema is
+          // not ready; seed completes before HTTP, webhooks or workers start.
+          await database.check();
+          await seedPointPackages(database.client);
+        }
         await listen(server, config.port);
         if (notificationServer)
           await listen(

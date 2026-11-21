@@ -61,10 +61,29 @@ otro cobro: esa coordinación se implementará con la integración financiera.
 
 ## Catálogo y operación
 
-`npm run prisma:seed` aplica también seedPointPackages, por código, con update vacío.
-El único registro inicial es **un ejemplo deshabilitado**, no una oferta aprobada:
-100 puntos por 10000 unidades menores ARS (100,00 ARS). Los cambios existentes de
-precio, cantidad, nombre o habilitación no son sobrescritos.
+`npm run prisma:seed` y el arranque de Billing ejecutan `seedPointPackages`.
+El catálogo inicial habilitado es:
+
+| Código         | Nombre  | Puntos | ARS    | Importe menor | UUID inicial                         |
+| -------------- | ------- | ------ | ------ | ------------- | ------------------------------------ |
+| points-basic   | Básico  | 100    | 1.000  | 100000        | 9b3a7000-0000-4000-8000-000000000001 |
+| points-popular | Popular | 550    | 5.000  | 500000        | 9b3a7000-0000-4000-8000-000000000002 |
+| points-large   | Grande  | 1.200  | 10.000 | 1000000       | 9b3a7000-0000-4000-8000-000000000003 |
+| points-max     | Máximo  | 2.600  | 20.000 | 2000000       | 9b3a7000-0000-4000-8000-000000000004 |
+
+Inserción agrupada `createMany` con `skipDuplicates` (`ON CONFLICT DO NOTHING`)
+respaldada por PK y código UNIQUE: reinicios y múltiples instancias no duplican
+ofertas ni ejecutan UPDATE sobre registros existentes. Si ya existe un código,
+conserva su UUID y todas sus condiciones. Los UUIDs anteriores se usan al crearlo
+por primera vez; no se reasignan identidades históricas.
+
+La app comprueba el schema y completa el seed antes de abrir los listeners y
+arrancar workers. Las migraciones siguen siendo un paso previo de despliegue,
+no se ejecutan desde el proceso HTTP. Un fallo del seed impide el arranque.
+El paquete histórico `points-example-100` no se crea nuevamente ni se modifica;
+se excluye del catálogo público incluso si fue habilitado manualmente. No se
+borran sus compras ni se alteran snapshots, wallets o ledger. Las fixtures sandbox
+explícitas se mantienen independientes y no se habilitan desde este seed.
 
 Las compras congelan condiciones; editar/deshabilitar paquetes no afecta snapshots.
 Compras/intentos conservan historia con FK RESTRICT y triggers SQL. Los estados

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { PointsService } from '../src/modules/points/points.service.js';
 import type { PointsStore, StartPointPurchase } from '../src/modules/points/points.types.js';
-import { seedPointPackages } from '../src/modules/points/seed.js';
+import { initialPointPackages, seedPointPackages } from '../src/modules/points/seed.js';
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 
 function fixture() {
@@ -88,25 +88,29 @@ test('point intent input rejects invalid identities/keys before persistence; cli
   assert.deepEqual(calls, [good]);
 });
 
-test('point seed uses a stable code, disables the placeholder and preserves existing terms', async () => {
+test('point seed inserts four stable enabled offers without updating existing terms', async () => {
   let received: unknown;
   const pointPackage = {
-    upsert: async (input: unknown) => {
+    createMany: async (input: unknown) => {
       received = input;
-      return null;
+      return { count: 4 };
     },
+    findMany: async () => [],
   };
   await seedPointPackages({ pointPackage } as unknown as PrismaClient);
   assert.deepEqual(received, {
-    where: { code: 'points-example-100' },
-    update: {},
-    create: {
-      code: 'points-example-100',
-      name: 'Ejemplo deshabilitado: 100 puntos',
-      points: 100n,
-      amountMinor: 10000n,
-      currency: 'ARS',
-      enabled: false,
-    },
+    data: initialPointPackages,
+    skipDuplicates: true,
   });
+  assert.deepEqual(
+    initialPointPackages.map((p) => [p.name, p.points, p.amountMinor, p.enabled, p.currency]),
+    [
+      ['Básico', 100n, 100000n, true, 'ARS'],
+      ['Popular', 550n, 500000n, true, 'ARS'],
+      ['Grande', 1200n, 1000000n, true, 'ARS'],
+      ['Máximo', 2600n, 2000000n, true, 'ARS'],
+    ],
+  );
+  assert.equal(new Set(initialPointPackages.map((p) => p.id)).size, 4);
+  assert.equal(new Set(initialPointPackages.map((p) => p.code)).size, 4);
 });

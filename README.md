@@ -27,6 +27,7 @@ test -f .env || cp .env.example .env
 docker compose up -d postgres --wait
 npm run prisma:generate
 npm run prisma:deploy
+# Opcional: seed Premium + Puntos. El arranque asegura automáticamente Puntos.
 npm run prisma:seed
 npm run dev
 ```
@@ -193,8 +194,17 @@ La etapa 2 agrega `src/modules/points`: catálogo `PointPackage`, intenciones `P
 con snapshot comercial inmutable e intentos `PointPayment` (varios por compra). Permite múltiples
 compras por usuario con idempotencia por usuario/clave; ninguna reserva llama a Mercado Pago
 ni acredita puntos. Los importes monetarios menores y las cantidades de puntos son bigint separados.
-`npm run prisma:seed` incluye un **ejemplo deshabilitado**, no un precio comercial aprobado,
-y conserva cualquier edición previa. La migración aditiva `20261120010000_point_catalog_purchases`
+`npm run prisma:seed` incluye el catálogo inicial de cuatro paquetes habilitados:
+Básico (100 puntos / ARS 1.000), Popular (550 / ARS 5.000), Grande (1.200 / ARS 10.000)
+y Máximo (2.600 / ARS 20.000). Usa códigos y UUIDs fijos, inserta solo faltantes
+y conserva precios, cantidades, nombres y habilitación editados posteriormente.
+El arranque verifica el schema migrado y asegura este catálogo **antes** de abrir
+HTTP/webhooks o ejecutar workers; si falla, no atiende solicitudes. No ejecuta
+migraciones desde la app: en Docker el job `migrate` sigue aplicándolas primero;
+con npm ejecutar `npm run prisma:deploy` antes de iniciar. El ejemplo histórico
+`points-example-100` no se borra ni modifica y queda excluido del listado público.
+No se cambian snapshots de compras ni se ejecutan pagos durante el seed.
+La migración aditiva `20261120010000_point_catalog_purchases`
 no altera Premium ni el ledger. Ver [contrato de puntos](docs/contracts/point-purchases.md)
 y [ADR 0004](docs/adr/0004-point-catalog-and-purchase-intentions.md).
 

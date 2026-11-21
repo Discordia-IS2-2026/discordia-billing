@@ -37,7 +37,7 @@ export class PointsRepository implements PointsStore {
 
   listPackages() {
     return this.db.pointPackage.findMany({
-      where: { enabled: true },
+      where: { enabled: true, code: { not: 'points-example-100' } },
       orderBy: [{ code: 'asc' }, { id: 'asc' }],
     });
   }

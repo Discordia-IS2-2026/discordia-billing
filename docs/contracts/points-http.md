@@ -33,8 +33,10 @@ una validación JWT adicional dentro de Billing.
 200 `{ "data": [{ "id": "uuid", "code": "points-sandbox-100", "name": "100 puntos", "points": "100", "amountMinor": "10000", "currency": "ARS" }] }`.
 Solo habilitados, orden estable por código e ID. No expone flags de configuración.
 Importes en unidades monetarias menores y puntos enteros son **strings decimales**,
-no floats. El catálogo puede estar vacío; el seed comercial de ejemplo continúa
-deshabilitado hasta que se aprueben/configuren sus condiciones.
+no floats. El arranque asegura los cuatro paquetes iniciales documentados en
+[catálogo](point-purchases.md#catálogo-y-operación), sin sobrescribir ediciones.
+Puede quedar vacío si el operador deshabilita todas las ofertas. El ejemplo
+histórico `points-example-100` queda excluido incluso si fue habilitado.
 
 ### `POST /billing/me/point-purchases`
 

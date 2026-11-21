@@ -39,8 +39,9 @@ const reserved = await runtime.points.startPurchase({
 const checkout = await runtime.pointCheckouts.start(authenticatedUserId, reserved.data.id);
 ```
 
-El catálogo seeded sigue siendo un ejemplo deshabilitado: no se activa ni se
-inventa una oferta comercial. El caller debe verificar la configuración antes de
+El seed y el arranque aseguran el [catálogo inicial aprobado](point-purchases.md#catálogo-y-operación)
+sin sobrescribir condiciones existentes. Esto no habilita por sí mismo la integración
+Mercado Pago ni ejecuta checkouts. El caller debe verificar la configuración antes de
 invocar puertos opcionales. start comprueba que la compra pertenezca al usuario.
 No exponerlo directamente sin la autenticación del Gateway en una etapa posterior.
 

@@ -52,7 +52,9 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   const runtime = bootstrap(
     { ...config, host: '127.0.0.1', port: 0 },
     {
-      database,
+      // Probe-only listener deliberately bypasses app composition to inspect an
+      // unmigrated DB. Real app startup must now fail before exposing listeners.
+      database: { check: database.check, close: database.close },
       logger: createLogger('silent'),
     },
   );
@@ -80,6 +82,12 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       assert.equal(result.rows[0]?.name, 'billing_integration');
       assert.equal((await status('/livez')).status, 200);
       assert.equal((await status('/readyz')).status, 503);
+      const app = bootstrap(
+        { ...config, host: '127.0.0.1', port: 0 },
+        { logger: createLogger('silent') },
+      );
+      await assert.rejects(app.start());
+      assert.equal(app.server.listening, false);
     },
   );
 
@@ -269,6 +277,50 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       await denied.close();
     }
   });
+  await t.test(
+    'real application startup makes the four offers available before serving HTTP and survives restart',
+    async () => {
+      // Both processes see a fresh catalog: exercise the actual insert race,
+      // not only duplicate inserts into already seeded rows.
+      const concurrent = Array.from({ length: 2 }, () =>
+        bootstrap({ ...config, host: '127.0.0.1', port: 0 }, { logger: createLogger('silent') }),
+      );
+      try {
+        await Promise.all(concurrent.map((app) => app.start()));
+        assert.equal(await database.client.pointPackage.count(), 4);
+      } finally {
+        await Promise.all(concurrent.map((app) => app.stop()));
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const app = bootstrap(
+          { ...config, host: '127.0.0.1', port: 0 },
+          { logger: createLogger('silent') },
+        );
+        try {
+          await app.start();
+          const response = await fetch(
+            `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/billing/point-packages`,
+            { headers: { 'x-user-id': randomUUID() } },
+          );
+          assert.equal(response.status, 200);
+          const body = (await response.json()) as {
+            data: { code: string; points: string; amountMinor: string }[];
+          };
+          assert.deepEqual(
+            body.data.map((p) => [p.code, p.points, p.amountMinor]),
+            [
+              ['points-basic', '100', '100000'],
+              ['points-large', '1200', '1000000'],
+              ['points-max', '2600', '2000000'],
+              ['points-popular', '550', '500000'],
+            ],
+          );
+        } finally {
+          await app.stop();
+        }
+      }
+    },
+  );
   await subscriptionTests(t, database.client, url);
   await premiumTests(t, database.client, url);
   await cancellationTests(t, database.client);

@@ -5,7 +5,7 @@ import type { TestContext } from 'node:test';
 import { Pool } from 'pg';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { PointsRepository, PointsService } from '../../src/modules/points/index.js';
-import { seedPointPackages } from '../../src/modules/points/seed.js';
+import { initialPointPackages, seedPointPackages } from '../../src/modules/points/seed.js';
 
 export async function pointsTests(t: TestContext, db: PrismaClient, url: string) {
   const sql = new Pool({ connectionString: url });
@@ -28,21 +28,66 @@ export async function pointsTests(t: TestContext, db: PrismaClient, url: string)
   };
   try {
     await t.test('point seed is repeatable and never overwrites commercial edits', async () => {
-      const original = await seedPointPackages(db);
-      assert.equal(original.enabled, false);
-      assert.ok(!(await service.listPackages()).some((p) => p.id === original.id));
+      const seeded = await seedPointPackages(db);
+      assert.equal(seeded.length, 4);
+      const original = seeded.find((p) => p.code === 'points-basic')!;
+      assert.ok(original);
+      assert.equal(original.enabled, true);
+      assert.ok((await service.listPackages()).some((p) => p.id === original.id));
       await db.pointPackage.update({
         where: { id: original.id },
-        data: { points: 123n, amountMinor: 456n, name: 'Editado', enabled: true },
+        data: { points: 123n, amountMinor: 456n, name: 'Editado', enabled: false },
       });
-      const edited = await seedPointPackages(db);
+      const edited = (await seedPointPackages(db)).find((p) => p.id === original.id)!;
       assert.equal(edited.id, original.id);
       assert.equal(edited.points, 123n);
       assert.equal(edited.amountMinor, 456n);
       assert.equal(edited.name, 'Editado');
-      assert.equal(edited.enabled, true);
+      assert.equal(edited.enabled, false);
       assert.equal(await db.pointPackage.count({ where: { code: original.code } }), 1);
     });
+
+    await t.test(
+      'concurrent catalog seeds preserve edits, snapshots and legacy example without exposing it',
+      async () => {
+        const legacy = await db.pointPackage.create({
+          data: {
+            code: 'points-example-100',
+            name: 'Historical example',
+            points: 100n,
+            amountMinor: 10000n,
+            currency: 'ARS',
+            enabled: true,
+          },
+        });
+        const p = await db.pointPackage.findUniqueOrThrow({ where: { code: 'points-popular' } });
+        const purchase = (
+          await service.startPurchase({
+            userId: randomUUID(),
+            packageId: p.id,
+            idempotencyKey: randomUUID(),
+          })
+        ).data;
+        await db.pointPackage.update({
+          where: { id: p.id },
+          data: { points: 551n, amountMinor: 500001n, enabled: false },
+        });
+        const before = await db.pointPackage.findUniqueOrThrow({ where: { id: p.id } });
+        await Promise.all(Array.from({ length: 8 }, () => seedPointPackages(db)));
+        assert.deepEqual(await db.pointPackage.findUniqueOrThrow({ where: { id: p.id } }), before);
+        assert.deepEqual(
+          await db.pointPurchase.findUniqueOrThrow({ where: { id: purchase.id } }),
+          purchase,
+        );
+        for (const pack of initialPointPackages)
+          assert.equal(await db.pointPackage.count({ where: { code: pack.code } }), 1);
+        assert.deepEqual(
+          await db.pointPackage.findUniqueOrThrow({ where: { id: legacy.id } }),
+          legacy,
+        );
+        assert.ok(!(await service.listPackages()).some((pack) => pack.id === legacy.id));
+      },
+    );
 
     await t.test(
       'point purchases snapshot terms, replay after catalog edits/disabling and allow many per user',

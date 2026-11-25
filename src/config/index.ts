@@ -7,6 +7,22 @@ export interface AppConfig {
   shutdownTimeoutMs: number;
   rabbitmq: { url: string | null; exchange: string };
   mercadoPago: { accessToken: string; backUrl: string; timeoutMs: number } | null;
+  points: {
+    intentTtlMinutes: number;
+    checkoutCollectorId: string | null;
+    provider: {
+      accessToken: string;
+      backUrl: string;
+      collectorId: string;
+      timeoutMs: number;
+    } | null;
+    payments: {
+      applicationId: string;
+      liveMode: boolean;
+      secret: string;
+      publicPort: number;
+    } | null;
+  };
   premium: {
     collectorId: string;
     liveMode: boolean;
@@ -65,6 +81,71 @@ export const loadConfig = (env: Env): AppConfig => {
     };
   }
   let premium: AppConfig['premium'] = null;
+  if (env.POINTS_CHECKOUT_ENABLED && !['true', 'false'].includes(env.POINTS_CHECKOUT_ENABLED))
+    throw new Error('POINTS_CHECKOUT_ENABLED must be true or false');
+  const checkoutEnabled = env.POINTS_CHECKOUT_ENABLED === 'true';
+  let pointsProvider: AppConfig['points']['provider'] = null;
+  if (
+    env.MERCADOPAGO_POINTS_ACCESS_TOKEN ||
+    env.MERCADOPAGO_POINTS_BACK_URL ||
+    env.MERCADOPAGO_POINTS_COLLECTOR_ID
+  ) {
+    const token = env.MERCADOPAGO_POINTS_ACCESS_TOKEN;
+    const collectorId = env.MERCADOPAGO_POINTS_COLLECTOR_ID;
+    const backUrl = connectionUrl(env.MERCADOPAGO_POINTS_BACK_URL, 'MERCADOPAGO_POINTS_BACK_URL', [
+      'https:',
+    ]);
+    const parsed = new URL(backUrl);
+    if (
+      !token ||
+      /\s/.test(token) ||
+      !/^\d{1,30}$/.test(collectorId ?? '') ||
+      parsed.username ||
+      parsed.password ||
+      backUrl.length > 2048
+    )
+      throw new Error('Points require their own valid token, collector and back URL');
+    pointsProvider = {
+      accessToken: token,
+      collectorId: collectorId!,
+      backUrl,
+      timeoutMs: integer(env, 'MERCADOPAGO_POINTS_TIMEOUT_MS', 10000, 30000),
+    };
+  }
+  if (checkoutEnabled && !pointsProvider)
+    throw new Error('Points checkout requires independent Mercado Pago credentials');
+  if (pointsProvider && pointsProvider.accessToken === env.MERCADOPAGO_ACCESS_TOKEN)
+    throw new Error('Premium and Points must use separate applications and credentials');
+  let pointPayments: AppConfig['points']['payments'] = null;
+  if (
+    env.MERCADOPAGO_POINTS_NOTIFICATIONS_SECRET ||
+    env.MERCADOPAGO_POINTS_APPLICATION_ID ||
+    env.MERCADOPAGO_POINTS_LIVE_MODE
+  ) {
+    const secret = env.MERCADOPAGO_POINTS_NOTIFICATIONS_SECRET;
+    if (
+      !pointsProvider ||
+      !secret ||
+      secret.length < 32 ||
+      /\s/.test(secret) ||
+      !/^\d{1,30}$/.test(env.MERCADOPAGO_POINTS_APPLICATION_ID ?? '') ||
+      !['true', 'false'].includes(env.MERCADOPAGO_POINTS_LIVE_MODE ?? '')
+    )
+      throw new Error(
+        'Point payments require independent credentials, secret, application ID and explicit live mode',
+      );
+    if (
+      secret === env.MERCADOPAGO_NOTIFICATIONS_SECRET ||
+      pointsProvider.accessToken === env.MERCADOPAGO_ACCESS_TOKEN
+    )
+      throw new Error('Premium and Points must use separate applications and secrets');
+    pointPayments = {
+      secret,
+      applicationId: env.MERCADOPAGO_POINTS_APPLICATION_ID!,
+      liveMode: env.MERCADOPAGO_POINTS_LIVE_MODE === 'true',
+      publicPort: integer(env, 'NOTIFICATIONS_PORT', 4061, 65535),
+    };
+  }
   if (
     env.MERCADOPAGO_NOTIFICATIONS_MODE ||
     env.MERCADOPAGO_COLLECTOR_ID ||
@@ -113,6 +194,12 @@ export const loadConfig = (env: Env): AppConfig => {
       exchange,
     },
     mercadoPago,
+    points: {
+      intentTtlMinutes: integer(env, 'POINTS_INTENT_TTL_MINUTES', 30, 120),
+      checkoutCollectorId: checkoutEnabled ? pointsProvider!.collectorId : null,
+      provider: pointsProvider,
+      payments: pointPayments,
+    },
     premium,
   };
 };

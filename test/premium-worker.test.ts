@@ -112,14 +112,16 @@ test('worker logs sanitized codes and distinguishes blocked jobs from scheduled 
     },
   } as unknown as PremiumService;
   await new PremiumWorker(service, logger).tick();
-  const events = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+  const allEvents = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+  assert.equal(allEvents[0]?.operation, 'premium.notification.started');
+  const events = allEvents.filter((event) => event.code);
   assert.equal(events[0]?.code, 'MP_INVALID_REQUEST');
   assert.equal(events[0]?.httpStatus, 400);
   assert.equal(events[0]?.outcome, 'blocked');
   assert.equal(events[0]?.retryInMs, null);
   assert.equal(events[1]?.code, 'PREMIUM_INTERNAL_ERROR');
   assert.equal(events[1]?.outcome, 'retry_scheduled');
-  assert.equal(events[1]?.retryInMs, 20000);
+  assert.ok(Number(events[1]?.retryInMs) >= 15000 && Number(events[1]?.retryInMs) <= 20000);
   assert.equal(completed[0]?.[3], true);
   assert.equal(completed[1]?.[2], false);
   assert.doesNotMatch(lines.join('\n'), /super-secret|payer@example|raw-database/);

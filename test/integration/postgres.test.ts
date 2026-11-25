@@ -15,6 +15,15 @@ import { OutboxRepository } from '../../src/modules/outbox/outbox.repository.js'
 import { subscriptionTests } from './subscriptions.js';
 import { premiumTests } from './premium.js';
 import { cancellationTests } from './cancellation.js';
+import { walletTests } from './wallet.js';
+import { pointsTests } from './points.js';
+import { pointCheckoutTests } from './point-checkout.js';
+import { pointsSandboxTests } from './points-sandbox.js';
+import { pointPaymentsTests } from './point-payments.js';
+import { pointsCliTests } from './points-cli.js';
+import { pointsHttpTests } from './points-http.js';
+import { providerCooldownTests } from './provider-cooldown.js';
+import { notificationWakeupTests } from './notification-wakeup.js';
 
 test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000 }, async (t) => {
   assert.equal(process.env.BILLING_ISOLATED_POSTGRES, '1', 'Run npm run test:integration');
@@ -44,7 +53,9 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   const runtime = bootstrap(
     { ...config, host: '127.0.0.1', port: 0 },
     {
-      database,
+      // Probe-only listener deliberately bypasses app composition to inspect an
+      // unmigrated DB. Real app startup must now fail before exposing listeners.
+      database: { check: database.check, close: database.close },
       logger: createLogger('silent'),
     },
   );
@@ -55,7 +66,12 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await runtime.start();
   const base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
   const status = async (path: string) => {
-    const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(5000) });
+    // Migration subprocesses block this process's event loop beyond keep-alive's
+    // idle timeout. Do not reuse their stale setup/probe connection afterwards.
+    const response = await fetch(`${base}${path}`, {
+      signal: AbortSignal.timeout(5000),
+      headers: { connection: 'close' },
+    });
     const body = await response.json();
     return { status: response.status, body };
   };
@@ -67,6 +83,12 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       assert.equal(result.rows[0]?.name, 'billing_integration');
       assert.equal((await status('/livez')).status, 200);
       assert.equal((await status('/readyz')).status, 503);
+      const app = bootstrap(
+        { ...config, host: '127.0.0.1', port: 0 },
+        { logger: createLogger('silent') },
+      );
+      await assert.rejects(app.start());
+      assert.equal(app.server.listening, false);
     },
   );
 
@@ -78,13 +100,18 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       const history = await pool.query<{ migration_name: string; finished_at: Date }>(
         'SELECT migration_name, finished_at FROM "_prisma_migrations" WHERE rolled_back_at IS NULL',
       );
-      assert.equal(history.rows.length, 5);
+      assert.equal(history.rows.length, 10);
       assert.deepEqual(history.rows.map((row) => row.migration_name).sort(), [
         '20261105000000_infrastructure',
         '20261105010000_premium_checkout',
         '20261105020000_premium_payments',
         '20261105030000_premium_reconciliation',
         '20261105040000_premium_cancellation',
+        '20261120000000_wallet_ledger',
+        '20261120010000_point_catalog_purchases',
+        '20261120020000_point_checkouts',
+        '20261120030000_point_payments',
+        '20261121000000_verification_lifecycle',
       ]);
       assert.ok(history.rows.every((row) => row.finished_at));
       assert.match(migrate('migrate', 'deploy'), /No pending migrations/);
@@ -251,7 +278,60 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
       await denied.close();
     }
   });
+  await t.test(
+    'real application startup makes the four offers available before serving HTTP and survives restart',
+    async () => {
+      // Both processes see a fresh catalog: exercise the actual insert race,
+      // not only duplicate inserts into already seeded rows.
+      const concurrent = Array.from({ length: 2 }, () =>
+        bootstrap({ ...config, host: '127.0.0.1', port: 0 }, { logger: createLogger('silent') }),
+      );
+      try {
+        await Promise.all(concurrent.map((app) => app.start()));
+        assert.equal(await database.client.pointPackage.count(), 4);
+      } finally {
+        await Promise.all(concurrent.map((app) => app.stop()));
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const app = bootstrap(
+          { ...config, host: '127.0.0.1', port: 0 },
+          { logger: createLogger('silent') },
+        );
+        try {
+          await app.start();
+          const response = await fetch(
+            `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/billing/point-packages`,
+            { headers: { 'x-user-id': randomUUID() } },
+          );
+          assert.equal(response.status, 200);
+          const body = (await response.json()) as {
+            data: { code: string; points: string; amountMinor: string }[];
+          };
+          assert.deepEqual(
+            body.data.map((p) => [p.code, p.points, p.amountMinor]),
+            [
+              ['points-basic', '100', '100000'],
+              ['points-large', '1200', '1000000'],
+              ['points-max', '2600', '2000000'],
+              ['points-popular', '550', '500000'],
+            ],
+          );
+        } finally {
+          await app.stop();
+        }
+      }
+    },
+  );
+  await notificationWakeupTests(t, database.client);
   await subscriptionTests(t, database.client, url);
   await premiumTests(t, database.client, url);
   await cancellationTests(t, database.client);
+  await walletTests(t, database.client, url);
+  await pointsTests(t, database.client, url);
+  await pointCheckoutTests(t, database.client, url);
+  await pointsSandboxTests(t, database.client);
+  await pointPaymentsTests(t, database.client);
+  await pointsCliTests(t, database.client, url);
+  await pointsHttpTests(t, database.client);
+  await providerCooldownTests(t, database.client);
 });

@@ -115,7 +115,21 @@ test('provider failures expose controlled diagnostic codes, with permanent/trans
       provider.searchInvoices({ subscriptionId: 'sub123' }, 0),
       (error: unknown) => {
         assert.ok(error instanceof SubscriptionProviderError);
-        assert.deepEqual(processingFailure(error), { code, retryable, httpStatus: status });
+        assert.deepEqual(processingFailure(error), {
+          code,
+          retryable,
+          httpStatus: status,
+          ...(status === 429
+            ? {
+                retryAfterMs: 60000,
+                diagnostic: {
+                  stage: 'provider_http',
+                  field: '/authorized_payments/search',
+                  condition: 'rate_limited',
+                },
+              }
+            : {}),
+        });
         assert.doesNotMatch(error.message, /secret|payer/);
         return true;
       },
@@ -138,7 +152,14 @@ test('provider failures expose controlled diagnostic codes, with permanent/trans
     code: 'PREMIUM_INTERNAL_ERROR',
     retryable: true,
   });
-  assert.equal(retryDelay(100), 900000);
+  assert.equal(
+    retryDelay(100, () => 1),
+    900000,
+  );
+  assert.equal(
+    retryDelay(100, () => 0),
+    675000,
+  );
   assert.equal(
     processingFailure(new ConflictError('not indexed yet', 'SUBSCRIPTION_RECONCILIATION_NOT_FOUND'))
       .retryable,

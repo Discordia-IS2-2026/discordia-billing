@@ -6,11 +6,22 @@ Billing será fuente de verdad de saldos, pagos, suscripciones y boosts. Users m
 Servers mantiene emojis y proyecta beneficios efectivos derivados de boosts. Expedientes de investigación
 quedan fuera de Billing. No hay transacciones distribuidas ni acceso directo a otras bases.
 
-El módulo subscriptions implementa catálogo e inicio de contratación. Se reservarán wallets, payments
-y boosts cuando se implemente su primera operación.
-El ledger registrará débitos/créditos inmutables y sus referencias; los pagos tendrán estados mutables y
-recibos de webhook deduplicados. Montos monetarios y puntos se representan con enteros. El catálogo
-Premium mensual inicial es ARS 9999.99; reembolsos, activación, renovaciones y reglas de boosts quedan pendientes.
+El módulo subscriptions implementa catálogo, contratación y cancelación; premium verifica cobros,
+renovaciones y cobertura. El módulo wallet agrega saldo y ledger internos. El módulo points agrega
+catálogo de paquetes, snapshots de compras, intentos de pago, webhooks Orders y acreditación verificada.
+El ledger registra deltas inmutables con origen estable y signo según tipo; el saldo se materializa
+atómicamente por trigger. Los pagos conservan estados separados y avisos deduplicados. Montos monetarios
+y puntos usan enteros, pero son unidades distintas. Premium mensual es ARS 9999.99; reembolsos y boosts
+siguen pendientes. Ver [ADR 0003](adr/0003-wallet-single-entry-ledger.md) y [contrato interno](contracts/wallet-ledger.md).
+El [ADR 0004](adr/0004-point-catalog-and-purchase-intentions.md) y el
+[contrato de puntos](contracts/point-purchases.md) describen la segunda etapa.
+La etapa 3 agrega generación interna de Checkout Pro vía Orders API y recuperación
+durable con worker opt-in, sin pagos aprobados ni acreditaciones. Ver
+[ADR 0005](adr/0005-point-checkout-pro-orders.md) y [contrato](contracts/point-checkouts.md).
+La etapa 4 verifica Orders usando una aplicación MP independiente y acredita en una
+transacción local con wallet/ledger. Inbox, leases y reconciliación permiten recuperar
+fallos y pagos tardíos sin duplicar entregas. Ver [ADR 0006](adr/0006-point-order-verification-and-credit.md)
+y [pagos de puntos](contracts/point-payments.md). No hay frontend ni API pública de compras.
 
 ## HTTP actual
 

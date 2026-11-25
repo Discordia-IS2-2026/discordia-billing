@@ -1,5 +1,19 @@
 # Discordia Billing
 
+### Ciclo de verificación y límites del proveedor
+
+La migración aditiva `20261121000000_verification_lifecycle` incorpora cierre de
+seguimiento y cooldown HTTP compartido. Aplicarla antes del binario nuevo; no
+reescribe saldos, ledger, pagos, períodos ni bloqueos históricos. No se aplicó
+sobre bases habituales durante esta implementación.
+
+Puntos entregados sin revisión dejan de consultarse periódicamente; webhooks
+posteriores siguen detectando cobros adicionales. Pendientes sin resolver pasan
+a revisión a los 7 días del vencimiento. Premium evita lecturas históricas
+redundantes, acota el seguimiento de canceladas y respeta Retry-After con
+jitter/cooldown PostgreSQL. Detalles, ventanas y límites en
+[ADR 0007](docs/adr/0007-verification-lifecycle-and-provider-cooldown.md).
+
 Microservicio de monetización con Node.js 24, TypeScript, PostgreSQL y Prisma 7.
 Incluye catálogo local, checkout alojado de Mercado Pago, recepción durable de notificaciones,
 verificación de cobros individuales y períodos Premium confirmados.
@@ -13,6 +27,7 @@ test -f .env || cp .env.example .env
 docker compose up -d postgres --wait
 npm run prisma:generate
 npm run prisma:deploy
+# Opcional: seed Premium + Puntos. El arranque asegura automáticamente Puntos.
 npm run prisma:seed
 npm run dev
 ```
@@ -61,7 +76,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-No existen wallets, compras de puntos ni boosts. La migración inicial
+Existen módulos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), sin boosts. La API de usuario se documenta en [Puntos HTTP](docs/contracts/points-http.md). La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal
@@ -117,6 +132,12 @@ períodos confirmados y scheduling de reconciliación. No altera migraciones ya 
 
 - `POST /billing/webhooks/mercadopago`: público, sin JWT, autenticación explícita según Webhooks/IPN.
   Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
+  Premium y Puntos despiertan su worker local después del commit del inbox, sin esperar
+  al proveedor para responder. El polling de 10 segundos permanece como recuperación;
+  las señales no omiten backoff, cooldowns ni leases. Los logs `*.notification.persisted`,
+  `*.notification.started` y `*.notification.accredited` permiten medir las latencias.
+  Ver [ADR-0008](docs/adr/0008-advisory-webhook-worker-wakeup.md) para concurrencia,
+  múltiples instancias, semántica de las métricas y limitaciones.
 - `POST /billing/users/premium-badges`: consulta de solo lectura de 1–100 UUIDs
   distintos en `{userIds}`; una lectura PostgreSQL para todas las insignias,
   sin Mercado Pago, mutaciones ni migraciones. Retorna `{data:[{userId,premium}]}`.
@@ -167,8 +188,87 @@ de una reconciliación exitosa. Ver [validación con la suscripción existente](
 
 ## Consistencia preparada
 
-El ledger de puntos será inmutable y separado de los estados mutables de pagos. Billing poseerá ambos.
-Los movimientos futuros se registrarán junto con el cambio de saldo y la outbox en una sola transacción.
+El ledger de puntos es single-entry, append-only y separado de los estados mutables de pagos. Billing posee ambos.
+WalletService permite crédito/débito interno con origen estable, bigint e idempotencia global por tipo/origen.
+Saldo y ledger se confirman juntos: un trigger materializa el saldo e impide escrituras parciales o directas.
+Las compensaciones requieren motivo y actor; no se permiten saldos negativos. No hay endpoints nuevos
+ni integración con Premium/boosts/emojis/RabbitMQ en esta etapa.
+La migración aditiva `20261120000000_wallet_ledger` no altera datos Premium existentes.
+Ver [contrato interno](docs/contracts/wallet-ledger.md) y [ADR 0003](docs/adr/0003-wallet-single-entry-ledger.md).
+
+La etapa 2 agrega `src/modules/points`: catálogo `PointPackage`, intenciones `PointPurchase`
+con snapshot comercial inmutable e intentos `PointPayment` (varios por compra). Permite múltiples
+compras por usuario con idempotencia por usuario/clave; ninguna reserva llama a Mercado Pago
+ni acredita puntos. Los importes monetarios menores y las cantidades de puntos son bigint separados.
+`npm run prisma:seed` incluye el catálogo inicial de cuatro paquetes habilitados:
+Básico (100 puntos / ARS 1.000), Popular (550 / ARS 5.000), Grande (1.200 / ARS 10.000)
+y Máximo (2.600 / ARS 20.000). Usa códigos y UUIDs fijos, inserta solo faltantes
+y conserva precios, cantidades, nombres y habilitación editados posteriormente.
+El arranque verifica el schema migrado y asegura este catálogo **antes** de abrir
+HTTP/webhooks o ejecutar workers; si falla, no atiende solicitudes. No ejecuta
+migraciones desde la app: en Docker el job `migrate` sigue aplicándolas primero;
+con npm ejecutar `npm run prisma:deploy` antes de iniciar. El ejemplo histórico
+`points-example-100` no se borra ni modifica y queda excluido del listado público.
+No se cambian snapshots de compras ni se ejecutan pagos durante el seed.
+La migración aditiva `20261120010000_point_catalog_purchases`
+no altera Premium ni el ledger. Ver [contrato de puntos](docs/contracts/point-purchases.md)
+y [ADR 0004](docs/adr/0004-point-catalog-and-purchase-intentions.md).
+
+La etapa 3 permite generar un checkout **interno** mediante Checkout Pro Orders API.
+Se reutiliza el transporte de Mercado Pago con **credenciales propias de Puntos**; no cambia Premium.
+Las intenciones vencen en 30 minutos configurables y la order recibe el tiempo restante;
+se excluye efectivo, se guarda order ID/URL y las operaciones inciertas se recuperan
+por consultas con leases/backoff, sin repetir el POST ni acreditar puntos.
+Habilitación explícita `POINTS_CHECKOUT_ENABLED=true` y configuración `MERCADOPAGO_POINTS_*`;
+por defecto no se ejecuta el worker de puntos. Las APIs de Puntos requieren identidad Gateway.
+Ver [contrato de checkouts](docs/contracts/point-checkouts.md) y
+[ADR 0005](docs/adr/0005-point-checkout-pro-orders.md). Recuperación operativa:
+`npm run points:reconcile-checkout -- UUID-DE-COMPRA-LOCAL` (escribe estado local, no crea orders).
+
+Para probar Premium y Puntos sobre la **misma base local `discordia_billing`**, usar
+`npm run points -- ...`. Consume `DATABASE_URL` y `MERCADOPAGO_POINTS_*` del `.env`
+habitual, sin configurar otra base ni modificar las credenciales Premium.
+El [procedimiento operativo completo](docs/contracts/points-cli.md) explica paquete,
+compra, checkout, webhook, reconciliación, saldo y ledger. Las escrituras requieren
+`POINTS_CLI_ALLOW_WRITES=true`, entorno no productivo, base local y vendedor sandbox
+verificado; nunca se habilitan pagos reales por este CLI. `packages`, `balance` y
+`ledger` son de lectura y no necesitan consultar Mercado Pago.
+
+`points:test` se conserva como alternativa **aislada** opcional. Reutiliza las mismas
+operaciones y servicios, pero exige su propia configuración, base terminada en
+`points_test` y fixture de catálogo. Ver `npm run points:test -- check`
+y el [procedimiento aislado](docs/contracts/point-checkout-manual-test.md): archivo
+`.env.points-test` o el mismo `.env` con `POINTS_TEST_ENV_FILE=.env`, credenciales separadas
+de Premium y base terminada en `points_test`.
+El CLI prepara paquete/intención/checkout y ofrece una inspección remota de solo lectura.
+Antes de escribir exige verificar por GET que el vendedor sea una cuenta de prueba.
+No se copian compras, wallets ni movimientos entre estas bases. Los registros nuevos
+del CLI normal quedan en la base habitual; el ledger no tiene borrado de prueba.
+
+La etapa 4 agrega webhook HMAC independiente de puntos en
+`POST /billing/webhooks/mercadopago/points` (listener público 4061), inbox persistente,
+verificación autoritativa de Orders, pagos aprobados y acreditación atómica única
+al wallet/ledger. Incluye reconciliación automática y manual; dos pagos aprobados
+se conservan y requieren revisión, sin segunda entrega. No hay frontend de Puntos.
+Configuración, CLI y límites en
+[pagos de puntos](docs/contracts/point-payments.md) y [ADR 0006](docs/adr/0006-point-order-verification-and-credit.md).
+
+### API de Puntos (listener privado 4060, vía Gateway)
+
+- `GET /billing/point-packages`: catálogo habilitado.
+- `POST /billing/me/point-purchases`: body `{ "packageId": "uuid" }` y
+  `Idempotency-Key` obligatoria; 201/200/202 con compra y checkout explícitos.
+- `GET /billing/me/point-purchases/:purchaseId`: compra propia, sin consulta remota.
+- `GET /billing/me/wallet`: saldo propio; consultar no crea una wallet.
+- `GET /billing/me/wallet/movements?limit=50&cursor=1`: ledger propio por versión.
+
+Swagger `/docs` incluye estos contratos. No hay acreditaciones por POST o redirect.
+El proxy/JWT genérico de Gateway ya cubre `/billing`; el rate limit específico por
+usuario (recomendado 5/minuto, burst 5) **requiere un cambio posterior en Gateway**
+antes de habilitar compras públicamente. Billing no implementa ese limiter.
+Ver [contrato HTTP y prueba sandbox](docs/contracts/points-http.md).
+
+La outbox se integrará en la transacción de operaciones futuras cuando existan contratos de eventos acordados.
 Los IDs de Users/Servers serán referencias lógicas: Billing nunca accede a sus bases ni crea FKs remotas.
 
 Las transacciones reintentan hasta 8 veces errores P2034 y conflictos SQL 40001/40P01 envueltos como P2010,

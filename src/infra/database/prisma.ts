@@ -25,7 +25,18 @@ export const createDatabase = (config: AppConfig['database']) => {
           (SELECT "id" FROM "PremiumPayment" LIMIT 1) AS "payments",
           (SELECT "id" FROM "PremiumPeriod" LIMIT 1) AS "periods",
           (SELECT "id" FROM "PremiumCancellation" LIMIT 1) AS "cancellations",
-          (SELECT "userId" FROM "PremiumCancellationRequest" LIMIT 1) AS "cancellation_requests"
+          (SELECT "userId" FROM "PremiumCancellationRequest" LIMIT 1) AS "cancellation_requests",
+          (SELECT "id" FROM "Wallet" LIMIT 1) AS "wallets",
+          (SELECT "id" FROM "LedgerEntry" LIMIT 1) AS "ledger",
+          (SELECT "id" FROM "PointPackage" LIMIT 1) AS "point_packages",
+          (SELECT "expiresAt" FROM "PointPurchase" LIMIT 1) AS "point_purchases",
+          (SELECT "id" FROM "PointPayment" LIMIT 1) AS "point_payments",
+          (SELECT "providerUpdatedAt" FROM "PointCheckout" LIMIT 1) AS "point_checkouts",
+          (SELECT "id" FROM "PointCharge" LIMIT 1) AS "point_charges",
+          (SELECT "id" FROM "PointOrderNotification" LIMIT 1) AS "point_notifications"
+          , (SELECT "verificationClosedAt" FROM "PointCheckout" LIMIT 1) AS "point_verification_lifecycle"
+          , (SELECT "paymentReconcileClosedAt" FROM "PremiumSubscription" LIMIT 1) AS "premium_verification_lifecycle"
+          , (SELECT "key" FROM "ProviderCooldown" LIMIT 1) AS "provider_cooldown"
       `;
     },
     close: (): Promise<void> => client.$disconnect(),

@@ -4,6 +4,7 @@ import {
   type SubscriptionProvider,
   type SubscriptionTerms,
 } from './subscription-provider.js';
+import { retryAfterMilliseconds, type ProviderThrottle } from './provider-cooldown.js';
 
 export const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -79,19 +80,41 @@ export class MercadoPagoProvider implements SubscriptionProvider {
     private readonly accessToken: string,
     private readonly timeoutMs = 10000,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly throttle?: ProviderThrottle,
   ) {}
 
   protected async request(
     path: string,
     body?: unknown,
     method = body === undefined ? 'GET' : 'POST',
+    headers: Readonly<Record<string, string>> = {},
   ): Promise<unknown> {
     try {
+      let remaining: number | undefined;
+      try {
+        remaining = await this.throttle?.remaining();
+      } catch {
+        throw new SubscriptionProviderError(
+          'UNKNOWN',
+          'PROVIDER_COOLDOWN_UNAVAILABLE',
+          true,
+          undefined,
+          60000,
+          { stage: 'provider_cooldown', field: 'storage', condition: 'unavailable' },
+        );
+      }
+      if (remaining && remaining > 0)
+        throw new SubscriptionProviderError('UNKNOWN', 'MP_RATE_LIMITED', true, 429, remaining, {
+          stage: 'provider_cooldown',
+          field: 'application',
+          condition: 'cooldown_active',
+        });
       const response = await this.fetcher(`https://api.mercadopago.com${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${this.accessToken}`,
           'Content-Type': 'application/json',
+          ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         redirect: 'error',
@@ -102,6 +125,22 @@ export class MercadoPagoProvider implements SubscriptionProvider {
         // Do not parse/log provider error bodies (they may contain payer information).
         await response.body?.cancel();
         const status = response.status;
+        const retryAfterMs =
+          status === 429 ? retryAfterMilliseconds(response.headers.get('retry-after')) : undefined;
+        if (retryAfterMs !== undefined) {
+          try {
+            await this.throttle?.defer(retryAfterMs);
+          } catch {
+            throw new SubscriptionProviderError(
+              'UNKNOWN',
+              'PROVIDER_COOLDOWN_UNAVAILABLE',
+              true,
+              status,
+              retryAfterMs,
+              { stage: 'provider_cooldown', field: 'storage', condition: 'unavailable' },
+            );
+          }
+        }
         const retryable = status === 408 || status === 429 || status >= 500;
         const code =
           status === 429
@@ -124,6 +163,19 @@ export class MercadoPagoProvider implements SubscriptionProvider {
           code,
           retryable,
           status,
+          retryAfterMs,
+          status === 429
+            ? {
+                stage: 'provider_http',
+                field: path
+                  .split('?')[0]!
+                  .replace(
+                    /\/(preapproval|authorized_payments|payments|orders)\/(?!search$)[^/]+$/,
+                    '/$1/:id',
+                  ),
+                condition: 'rate_limited',
+              }
+            : undefined,
         );
       }
       return await response.json();

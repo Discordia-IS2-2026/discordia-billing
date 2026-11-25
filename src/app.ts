@@ -6,12 +6,21 @@ import { BadRequestError, HttpError } from './http/errors.js';
 import { readJson, sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { getUserId } from './http/identity.js';
+import {
+  PublicPointsController,
+  isPointsPath,
+  type PublicPointsApi,
+} from './modules/points/public.controller.js';
 import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
 import {
   notificationPath,
   type NotificationsController,
 } from './modules/premium/notifications.http.js';
 import type { PremiumRepository } from './modules/premium/premium.repository.js';
+import {
+  pointsNotificationPath,
+  type PointNotificationsController,
+} from './modules/points/notifications.http.js';
 import {
   CancellationController,
   cancellationPath,
@@ -28,8 +37,10 @@ export interface AppDependencies {
   readinessTimeoutMs?: number;
   subscriptions?: SubscriptionsApi;
   notifications?: NotificationsController;
+  pointNotifications?: PointNotificationsController;
   premium?: Pick<PremiumRepository, 'benefits'> & Partial<Pick<PremiumRepository, 'badges'>>;
   cancellations?: CancellationApi;
+  points?: PublicPointsApi;
 }
 
 export const createApp = ({
@@ -38,14 +49,33 @@ export const createApp = ({
   readinessTimeoutMs,
   subscriptions,
   notifications,
+  pointNotifications,
   premium,
   cancellations,
+  points,
 }: AppDependencies) => {
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
   const cancellationController = cancellations ? new CancellationController(cancellations) : null;
+  const pointsController = points ? new PublicPointsController(points) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (isPointsPath(pathname ?? '')) {
+        getUserId(req.headers);
+        if (!pointsController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'POINTS_UNAVAILABLE',
+            'Points storage is not configured',
+          );
+        await pointsController.handle(req, res, pathname!);
+        return;
+      }
+      if (pathname === pointsNotificationPath && pointNotifications) {
+        await pointNotifications.handle(req, res);
+        return;
+      }
       if (pathname === '/billing/users/premium-badges') {
         getUserId(req.headers);
         if (req.method !== 'POST')

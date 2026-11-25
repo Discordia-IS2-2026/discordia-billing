@@ -1,8 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Logger } from 'pino';
 import { BadRequestError, HttpError } from '../../http/errors.js';
 import { readJson, sendJson } from '../../http/json.js';
 import type { NotificationTopic } from './premium.repository.js';
+import { notificationPersisted } from '../../infra/notification-timing.js';
 
 export const notificationPath = '/billing/webhooks/mercadopago';
 export interface NotificationAuthentication {
@@ -106,8 +108,11 @@ export class NotificationsController {
       receive(topic: NotificationTopic, resourceId: string): Promise<unknown>;
     },
     private readonly auth: NotificationAuthentication,
+    private readonly wake?: () => void,
+    private readonly logger?: Logger,
   ) {}
   async handle(req: IncomingMessage, res: ServerResponse) {
+    const receivedAt = Date.now();
     if (req.method !== 'POST')
       throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use POST', {
         Allow: 'POST',
@@ -120,7 +125,10 @@ export class NotificationsController {
         ? {}
         : await readJson(req);
     const notification = parseNotification(url, body);
-    if (notification) await this.repository.receive(notification.topic, notification.resourceId);
+    if (notification) {
+      const receipt = await this.repository.receive(notification.topic, notification.resourceId);
+      notificationPersisted('premium', receivedAt, this.wake, this.logger, receipt);
+    }
     // Acknowledge only after durable commit. No external HTTP on this path.
     sendJson(res, 200, { received: true });
   }

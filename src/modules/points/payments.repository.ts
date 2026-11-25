@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { PrismaClient, PointOrderNotification } from '../../generated/prisma/client.js';
 import { serializableTransaction } from '../../infra/database/transaction.js';
 import type { FinancialPointOrder } from '../../infra/payments/point-payment-provider.js';
 import { WalletRepository } from '../wallet/wallet.repository.js';
 import { WalletError } from '../wallet/wallet.errors.js';
 import { uniqueRetry } from './points.repository.js';
 import { checkoutBackoff } from './checkout.repository.js';
+import { notificationAccredited } from '../../infra/notification-timing.js';
 
 export class PointPaymentFailure extends Error {
   constructor(
@@ -44,8 +45,8 @@ export class PointPaymentsRepository {
   }
 
   // Called only with a freshly fetched, adapter-validated provider resource.
-  apply(order: FinancialPointOrder, collectorId: string, now = new Date()) {
-    return uniqueRetry(() =>
+  async apply(order: FinancialPointOrder, collectorId: string, now = new Date()) {
+    const result = await uniqueRetry(() =>
       serializableTransaction(this.db, async (tx) => {
         await tx.$queryRaw`SELECT id FROM "PointPurchase" WHERE id=${order.externalReference}::uuid FOR UPDATE`;
         const purchase = await tx.pointPurchase.findUnique({
@@ -81,6 +82,7 @@ export class PointPaymentsRepository {
             purchaseId: purchase.id,
             stale: true,
             credited: !!purchase.creditedAt,
+            newlyCredited: false,
             review: purchase.paymentReviewRequired,
             reviewCode: purchase.paymentReviewCode,
           };
@@ -238,23 +240,28 @@ export class PointPaymentsRepository {
           purchaseId: purchase.id,
           stale: false,
           credited: !!entryId,
+          newlyCredited: !purchase.creditedLedgerEntryId && !!entryId,
           review: purchase.paymentReviewRequired || !!reviewCode,
           reviewCode: reviewCode ?? purchase.paymentReviewCode,
         };
       }),
     );
+    const { newlyCredited, ...outcome } = result;
+    if (newlyCredited) notificationAccredited();
+    return outcome;
   }
 
-  receive(resourceId: string) {
-    return this.db.pointOrderNotification.upsert({
-      where: { resourceId },
-      create: { resourceId },
-      update: {
-        requestedGeneration: { increment: 1 },
-        nextAttemptAt: new Date(),
-        lastReceivedAt: new Date(),
-      },
-    });
+  async receive(resourceId: string, now = new Date()) {
+    const rows = await this.db.$queryRaw<PointOrderNotification[]>`
+      INSERT INTO "PointOrderNotification" (id, "resourceId", "firstReceivedAt", "lastReceivedAt", "nextAttemptAt")
+      VALUES (${randomUUID()}::uuid, ${resourceId}, ${now}, ${now}, ${now})
+      ON CONFLICT ("resourceId") DO UPDATE SET
+        "requestedGeneration" = "PointOrderNotification"."requestedGeneration" + 1,
+        "lastReceivedAt" = ${now},
+        "nextAttemptAt" = CASE WHEN "PointOrderNotification"."requestedGeneration" <= "PointOrderNotification"."processedGeneration"
+          THEN ${now} ELSE "PointOrderNotification"."nextAttemptAt" END
+      RETURNING *`;
+    return rows[0]!;
   }
   claimNotification(now = new Date()) {
     return serializableTransaction(this.db, async (tx) => {

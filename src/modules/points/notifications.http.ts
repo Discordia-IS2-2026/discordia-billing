@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BadRequestError, HttpError } from '../../http/errors.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { authenticateNotification } from '../premium/notifications.http.js';
+import type { Logger } from 'pino';
+import { notificationPersisted } from '../../infra/notification-timing.js';
 
 export const pointsNotificationPath = '/billing/webhooks/mercadopago/points';
 export function parsePointNotification(url: URL, body: unknown) {
@@ -32,8 +34,11 @@ export class PointNotificationsController {
   constructor(
     private readonly inbox: { receive(id: string): Promise<unknown> },
     private readonly secret: string,
+    private readonly wake?: () => void,
+    private readonly logger?: Logger,
   ) {}
   async handle(req: IncomingMessage, res: ServerResponse) {
+    const receivedAt = Date.now();
     if (req.method !== 'POST')
       throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use POST', {
         Allow: 'POST',
@@ -41,7 +46,8 @@ export class PointNotificationsController {
     const url = new URL(req.url ?? '/', 'http://billing');
     authenticateNotification(req.headers, url, { mode: 'webhook', secret: this.secret });
     const id = parsePointNotification(url, await readJson(req));
-    await this.inbox.receive(id);
+    const receipt = await this.inbox.receive(id);
+    notificationPersisted('points', receivedAt, this.wake, this.logger, receipt);
     sendJson(res, 200, { received: true });
   }
 }

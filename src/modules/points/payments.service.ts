@@ -6,6 +6,7 @@ import type {
 import { checkoutFailure } from './checkout.service.js';
 import { PointPaymentFailure, type PointPaymentsRepository } from './payments.repository.js';
 import { WalletError } from '../wallet/wallet.errors.js';
+import { processNotification } from '../../infra/notification-timing.js';
 
 export const paymentFailure = (error: unknown) =>
   error instanceof PointPaymentFailure
@@ -88,7 +89,9 @@ export class PointPaymentsService {
       const job = await this.repository.claimNotification();
       if (!job) break;
       try {
-        await this.processOrder(job.resourceId);
+        await processNotification(this.logger, 'points', job, () =>
+          this.processOrder(job.resourceId),
+        );
         await this.repository.finishNotification(job);
       } catch (error) {
         const failure = paymentFailure(error);

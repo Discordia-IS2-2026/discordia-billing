@@ -9,6 +9,7 @@ import { serializableTransaction } from '../../infra/database/transaction.js';
 import { currentCoverage } from './premium-periods.js';
 import { PremiumProcessingError, retryDelay } from './premium.errors.js';
 import { confirmCancellationIntent } from '../subscriptions/cancellation-state.js';
+import { notificationAccredited } from '../../infra/notification-timing.js';
 
 export type NotificationTopic =
   'payment' | 'subscription_preapproval' | 'subscription_authorized_payment';
@@ -74,18 +75,18 @@ export class PremiumRepository {
     );
   }
 
-  receive(topic: NotificationTopic, resourceId: string, now = new Date()) {
-    return this.db.mercadoPagoNotification.upsert({
-      where: { topic_resourceId: { topic, resourceId } },
-      create: { topic, resourceId, firstReceivedAt: now, lastReceivedAt: now, nextAttemptAt: now },
-      update: {
-        requestedGeneration: { increment: 1 },
-        lastReceivedAt: now,
-        nextAttemptAt: now,
-        attempts: 0,
-        lastErrorCode: null,
-      },
-    });
+  async receive(topic: NotificationTopic, resourceId: string, now = new Date()) {
+    // Atomic conflict update: duplicate deliveries cannot move an outstanding retry earlier.
+    const rows = await this.db.$queryRaw<MercadoPagoNotification[]>`
+      INSERT INTO "MercadoPagoNotification" (id, topic, "resourceId", "firstReceivedAt", "lastReceivedAt", "nextAttemptAt")
+      VALUES (${randomUUID()}::uuid, ${topic}, ${resourceId}, ${now}, ${now}, ${now})
+      ON CONFLICT (topic, "resourceId") DO UPDATE SET
+        "requestedGeneration" = "MercadoPagoNotification"."requestedGeneration" + 1,
+        "lastReceivedAt" = ${now},
+        "nextAttemptAt" = CASE WHEN "MercadoPagoNotification"."requestedGeneration" <= "MercadoPagoNotification"."processedGeneration"
+          THEN ${now} ELSE "MercadoPagoNotification"."nextAttemptAt" END
+      RETURNING *`;
+    return rows[0]!;
   }
 
   async claim(now = new Date()): Promise<MercadoPagoNotification | null> {
@@ -262,7 +263,7 @@ export class PremiumRepository {
 
   async record(charge: VerifiedCharge) {
     // Serialize per subscription; retries cannot create a second payment/period.
-    return serializableTransaction(this.db, async (tx) => {
+    const result = await serializableTransaction(this.db, async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "PremiumSubscription" WHERE "id" = ${charge.subscriptionId}::uuid FOR UPDATE`;
       const subscription = await tx.premiumSubscription.findUniqueOrThrow({
         where: { id: charge.subscriptionId },
@@ -305,7 +306,7 @@ export class PremiumRepository {
           await tx.premiumPeriod.create({
             data: { paymentId: previous.id, startsAt: charge.startsAt, endsAt: charge.endsAt },
           });
-        return previous;
+        return { payment: previous, accredited: !period };
       }
       const payment = await tx.premiumPayment.create({
         data: {
@@ -330,8 +331,10 @@ export class PremiumRepository {
           lastErrorCode: null,
         },
       });
-      return payment;
+      return { payment, accredited: true };
     });
+    if (result.accredited) notificationAccredited();
+    return result.payment;
   }
 
   async benefits(userId: string, now = new Date()) {

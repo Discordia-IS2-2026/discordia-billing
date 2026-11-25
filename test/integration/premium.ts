@@ -25,6 +25,8 @@ import { loadConfig } from '../../src/config/index.js';
 import { SubscriptionProviderError } from '../../src/infra/payments/subscription-provider.js';
 import { maxProcessingAttempts } from '../../src/modules/premium/premium.errors.js';
 import { PremiumInspector } from '../../src/modules/premium/premium-inspector.js';
+import pino from 'pino';
+import { processNotification } from '../../src/infra/notification-timing.js';
 import { inspectPremiumCommand } from '../../src/modules/premium/inspect-premium.command.js';
 
 class Provider implements PremiumPaymentProvider {
@@ -263,6 +265,38 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
       service: new PremiumService(repository, provider, { collectorId: '123', liveMode: false }),
     };
   };
+
+  await t.test(
+    'Premium accreditation timing follows commit and duplicate verification emits no second accreditation',
+    async () => {
+      const f = await fixture();
+      const { invoice } = f.charge();
+      const events: Record<string, unknown>[] = [];
+      const timingLogger = pino(
+        { level: 'info' },
+        {
+          write: (line: string) => {
+            events.push(JSON.parse(line));
+          },
+        },
+      );
+      const receipt = await repository.receive('subscription_authorized_payment', invoice.id);
+      for (let i = 0; i < 2; i++) {
+        await processNotification(timingLogger, 'premium', receipt, () =>
+          f.service.verifyInvoice(invoice.id),
+        );
+        assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 1);
+      }
+      assert.equal(
+        events.filter((e) => e.operation === 'premium.notification.accredited').length,
+        1,
+      );
+      // Leave the durable receipt completed for the remaining worker tests.
+      const claim = await repository.claim();
+      assert.ok(claim);
+      await repository.finish(claim, null);
+    },
+  );
 
   await t.test(
     'reconciliation synchronizes provider state without granting benefits for authorization alone',
@@ -962,6 +996,13 @@ export const premiumTests = async (t: TestContext, db: PrismaClient, databaseUrl
       assert.ok(receipt.lastErrorCode);
       f.provider.offline = false;
       await repository.receive('subscription_authorized_payment', invoice.id);
+      await worker.tick();
+      assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 0);
+      // A duplicate must not bypass backoff. Advance this isolated fixture's deadline.
+      await db.mercadoPagoNotification.update({
+        where: { id: receipt.id },
+        data: { nextAttemptAt: new Date(0) },
+      });
       await worker.tick();
       assert.equal(await db.premiumPayment.count({ where: { subscriptionId: f.local.id } }), 1);
     },

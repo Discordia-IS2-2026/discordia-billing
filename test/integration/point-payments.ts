@@ -14,6 +14,8 @@ import { PointsRepository } from '../../src/modules/points/points.repository.js'
 import { WalletRepository } from '../../src/modules/wallet/wallet.repository.js';
 import { runPointsSandbox } from '../../src/modules/points/sandbox.command.js';
 import { createApp } from '../../src/app.js';
+import pino from 'pino';
+import { processNotification } from '../../src/infra/notification-timing.js';
 import {
   PointNotificationsController,
   pointsNotificationPath,
@@ -359,17 +361,42 @@ export async function pointPaymentsTests(t: TestContext, db: PrismaClient) {
     async () => {
       const f = await fixture();
       const wallet = new WalletRepository(db);
+      const events: Record<string, unknown>[] = [];
+      const timingLogger = pino(
+        { level: 'info' },
+        {
+          write: (line: string) => {
+            events.push(JSON.parse(line));
+          },
+        },
+      );
+      const receipt = { id: randomUUID(), firstReceivedAt: new Date(), lastReceivedAt: new Date() };
       const failing = new PointPaymentsRepository(db, {
         applyInTransaction: async (tx, input) => {
           await wallet.applyInTransaction(tx, input);
           throw Error('injected rollback');
         },
       });
-      await assert.rejects(failing.apply(f.order, '123'));
+      await assert.rejects(
+        processNotification(timingLogger, 'points', receipt, () => failing.apply(f.order, '123')),
+      );
+      assert.equal(
+        events.filter((e) => e.operation === 'points.notification.accredited').length,
+        0,
+      );
       assert.equal(await db.pointCharge.count({ where: { purchaseId: f.purchase.id } }), 0);
       assert.equal((await entries(f.purchase.id)).length, 0);
       assert.equal(await db.wallet.count({ where: { userId: f.purchase.userId } }), 0);
-      await f.service.processOrder(f.order.id);
+      await processNotification(timingLogger, 'points', receipt, () =>
+        f.service.processOrder(f.order.id),
+      );
+      await processNotification(timingLogger, 'points', receipt, () =>
+        f.service.processOrder(f.order.id),
+      );
+      assert.equal(
+        events.filter((e) => e.operation === 'points.notification.accredited').length,
+        1,
+      );
       assert.equal((await entries(f.purchase.id)).length, 1);
     },
   );
@@ -450,7 +477,10 @@ export async function pointPaymentsTests(t: TestContext, db: PrismaClient) {
       assert.equal(await f.repository.claimNotification(), null);
       await f.repository.receive(f.order.id);
       await db.pointOrderNotification.update({ where: { id: job.id }, data: { attempts: 7 } });
-      job = (await f.repository.claimNotification())!;
+      assert.equal(await f.repository.claimNotification(), null);
+      const retryAt = (await db.pointOrderNotification.findUniqueOrThrow({ where: { id: job.id } }))
+        .nextAttemptAt;
+      job = (await f.repository.claimNotification(retryAt))!;
       await f.repository.finishNotification(job, { code: 'MP_UNAVAILABLE', retryable: true });
       assert.equal(await f.repository.claimNotification(), null);
     },

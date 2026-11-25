@@ -96,7 +96,12 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
       : undefined;
   const pointNotifications =
     pointPayments && config.points.payments
-      ? new PointNotificationsController(pointPayments.repository, config.points.payments.secret)
+      ? new PointNotificationsController(
+          pointPayments.repository,
+          config.points.payments.secret,
+          () => paymentsWorker?.wake(),
+          logger,
+        )
       : undefined;
   const paymentsWorker = pointPayments
     ? new PointCheckoutWorker(pointPayments, logger, 10000, 'points.payments.worker')
@@ -112,7 +117,12 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
   const premium = database.client ? new PremiumRepository(database.client) : undefined;
   const notifications =
     premium && config.premium
-      ? new NotificationsController(premium, config.premium.authentication)
+      ? new NotificationsController(
+          premium,
+          config.premium.authentication,
+          () => worker?.wake(),
+          logger,
+        )
       : undefined;
   const cancellationService =
     database.client && premium && provider && config.premium

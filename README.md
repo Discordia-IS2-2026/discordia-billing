@@ -132,6 +132,12 @@ períodos confirmados y scheduling de reconciliación. No altera migraciones ya 
 
 - `POST /billing/webhooks/mercadopago`: público, sin JWT, autenticación explícita según Webhooks/IPN.
   Un 200 confirma recepción durable; el worker verifica los hechos por API antes de conceder beneficios.
+  Premium y Puntos despiertan su worker local después del commit del inbox, sin esperar
+  al proveedor para responder. El polling de 10 segundos permanece como recuperación;
+  las señales no omiten backoff, cooldowns ni leases. Los logs `*.notification.persisted`,
+  `*.notification.started` y `*.notification.accredited` permiten medir las latencias.
+  Ver [ADR-0008](docs/adr/0008-advisory-webhook-worker-wakeup.md) para concurrencia,
+  múltiples instancias, semántica de las métricas y limitaciones.
 - `POST /billing/users/premium-badges`: consulta de solo lectura de 1–100 UUIDs
   distintos en `{userIds}`; una lectura PostgreSQL para todas las insignias,
   sin Mercado Pago, mutaciones ni migraciones. Retorna `{data:[{userId,premium}]}`.

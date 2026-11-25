@@ -6,6 +6,13 @@ export interface AppConfig {
   database: { url: string; timeoutMs: number };
   shutdownTimeoutMs: number;
   rabbitmq: { url: string | null; exchange: string };
+  staffPoints: {
+    jwtSecret: string;
+    usersUrl: string;
+    internalToken: string;
+    timeoutMs: number;
+    maxDelta: bigint;
+  } | null;
   mercadoPago: { accessToken: string; backUrl: string; timeoutMs: number } | null;
   points: {
     intentTtlMinutes: number;
@@ -65,6 +72,34 @@ export const loadConfig = (env: Env): AppConfig => {
   const host = env.HOST ?? '0.0.0.0';
   if (!host.trim()) throw new Error('HOST must not be empty');
   const exchange = env.RABBITMQ_BILLING_EXCHANGE ?? 'discordia.billing';
+  if (
+    env.BILLING_STAFF_POINTS_ENABLED &&
+    !['true', 'false'].includes(env.BILLING_STAFF_POINTS_ENABLED)
+  )
+    throw new Error('BILLING_STAFF_POINTS_ENABLED must be true or false');
+  let staffPoints: AppConfig['staffPoints'] = null;
+  if (env.BILLING_STAFF_POINTS_ENABLED === 'true') {
+    if (
+      !env.JWT_SECRET ||
+      env.JWT_SECRET.length < 32 ||
+      !env.INTERNAL_SERVICE_TOKEN ||
+      env.INTERNAL_SERVICE_TOKEN.length < 32
+    )
+      throw new Error(
+        'Staff points require JWT_SECRET and INTERNAL_SERVICE_TOKEN of at least 32 characters',
+      );
+    const usersUrl = connectionUrl(env.USERS_SERVICE_URL, 'USERS_SERVICE_URL', ['http:', 'https:']);
+    const u = new URL(usersUrl);
+    if (u.username || u.password || u.search || u.hash || u.pathname !== '/')
+      throw new Error('USERS_SERVICE_URL must be an origin without credentials');
+    staffPoints = {
+      jwtSecret: env.JWT_SECRET,
+      usersUrl: u.origin,
+      internalToken: env.INTERNAL_SERVICE_TOKEN,
+      timeoutMs: integer(env, 'STAFF_POINTS_USERS_TIMEOUT_MS', 3000, 10000),
+      maxDelta: BigInt(integer(env, 'STAFF_POINTS_MAX_ABSOLUTE_DELTA', 50000, 2147483647)),
+    };
+  }
   if (!exchange.trim()) throw new Error('RABBITMQ_BILLING_EXCHANGE must not be empty');
   let mercadoPago: AppConfig['mercadoPago'] = null;
   if (env.MERCADOPAGO_ACCESS_TOKEN || env.MERCADOPAGO_BACK_URL) {
@@ -193,6 +228,7 @@ export const loadConfig = (env: Env): AppConfig => {
         : null,
       exchange,
     },
+    staffPoints,
     mercadoPago,
     points: {
       intentTtlMinutes: integer(env, 'POINTS_INTENT_TTL_MINUTES', 30, 120),

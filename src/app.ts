@@ -7,6 +7,11 @@ import { readJson, sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
 import { getUserId } from './http/identity.js';
 import {
+  StaffPointsController,
+  staffPointsPath,
+  type StaffPointsApi,
+} from './modules/staff-points/staff-points.controller.js';
+import {
   PublicPointsController,
   isPointsPath,
   type PublicPointsApi,
@@ -32,6 +37,7 @@ import {
 } from './modules/subscriptions/subscriptions.controller.js';
 
 export interface AppDependencies {
+  staffPoints?: StaffPointsApi;
   database: DatabaseProbe;
   logger: Logger;
   readinessTimeoutMs?: number;
@@ -44,6 +50,7 @@ export interface AppDependencies {
 }
 
 export const createApp = ({
+  staffPoints,
   database,
   logger,
   readinessTimeoutMs,
@@ -57,9 +64,21 @@ export const createApp = ({
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
   const cancellationController = cancellations ? new CancellationController(cancellations) : null;
   const pointsController = points ? new PublicPointsController(points) : null;
+  const staffController = staffPoints ? new StaffPointsController(staffPoints) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (staffPointsPath.test(pathname ?? '')) {
+        if (!staffController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'STAFF_POINTS_UNAVAILABLE',
+            'Administrative points are not configured',
+          );
+        await staffController.handle(req, res, new URL(req.url!, 'http://billing'));
+        return;
+      }
       if (isPointsPath(pathname ?? '')) {
         getUserId(req.headers);
         if (!pointsController)

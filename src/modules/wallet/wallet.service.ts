@@ -1,5 +1,6 @@
 import type { WalletAmountInput, WalletMovementInput, WalletStore } from './wallet.types.js';
 import { invalidMovement, maxPoints, validateMovement, walletUserId } from './wallet.validation.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 
 /** Internal only. Callers must authenticate/authorize origins; this grants no public credit API. */
 export class WalletService {
@@ -11,6 +12,12 @@ export class WalletService {
 
   apply(input: WalletMovementInput) {
     return this.repository.apply(validateMovement(input));
+  }
+
+  applyInTransaction(tx: Prisma.TransactionClient, input: WalletMovementInput) {
+    if (!this.repository.applyInTransaction)
+      throw new Error('Transactional wallet port unavailable');
+    return this.repository.applyInTransaction(tx, validateMovement(input));
   }
 
   credit(input: WalletAmountInput) {

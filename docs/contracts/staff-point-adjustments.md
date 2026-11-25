@@ -19,7 +19,7 @@ No se cachea ni concede autoridad durante errores de red.
 
 ```dotenv
 BILLING_STAFF_POINTS_ENABLED=false
-# Al habilitar: la misma clave de firma JWT que Users/Gateway, mínimo 32 caracteres.
+# Al habilitar: la misma clave de firma JWT que Users/Gateway, no vacía.
 JWT_SECRET=
 USERS_SERVICE_URL=http://users:8000
 INTERNAL_SERVICE_TOKEN=

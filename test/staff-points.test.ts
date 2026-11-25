@@ -205,6 +205,19 @@ test('staff feature is opt-in with validated configuration and an absolute defau
     USERS_SERVICE_URL: 'http://users:8000',
   };
   assert.equal(loadConfig(env).staffPoints?.maxDelta, 50000n);
+  const legacySecret = 'legacy-test-key';
+  assert.equal(
+    loadConfig({ ...env, JWT_SECRET: legacySecret }).staffPoints?.jwtSecret,
+    legacySecret,
+  );
+  const token = jwt.sign({ sub: actorId, rol: 'staff', type: 'access' }, legacySecret, {
+    expiresIn: '1h',
+  });
+  assert.equal(
+    new StaffAuth(legacySecret).authenticate({ authorization: `Bearer ${token}` }).actorId,
+    actorId,
+  );
+  assert.throws(() => loadConfig({ ...env, JWT_SECRET: undefined }));
   for (const token of [undefined, '']) {
     const config = loadConfig({ ...env, INTERNAL_SERVICE_TOKEN: token }).staffPoints;
     assert.equal(config?.internalToken, undefined);

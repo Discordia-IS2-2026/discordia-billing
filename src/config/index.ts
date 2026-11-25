@@ -79,8 +79,7 @@ export const loadConfig = (env: Env): AppConfig => {
     throw new Error('BILLING_STAFF_POINTS_ENABLED must be true or false');
   let staffPoints: AppConfig['staffPoints'] = null;
   if (env.BILLING_STAFF_POINTS_ENABLED === 'true') {
-    if (!env.JWT_SECRET || env.JWT_SECRET.length < 32)
-      throw new Error('Staff points require JWT_SECRET of at least 32 characters');
+    if (!env.JWT_SECRET) throw new Error('Staff points require JWT_SECRET');
     const internalToken = env.INTERNAL_SERVICE_TOKEN || undefined;
     if (internalToken && (internalToken.length < 32 || /\s/.test(internalToken)))
       throw new Error(

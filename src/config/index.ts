@@ -9,7 +9,7 @@ export interface AppConfig {
   staffPoints: {
     jwtSecret: string;
     usersUrl: string;
-    internalToken: string;
+    internalToken: string | undefined;
     timeoutMs: number;
     maxDelta: bigint;
   } | null;
@@ -79,14 +79,12 @@ export const loadConfig = (env: Env): AppConfig => {
     throw new Error('BILLING_STAFF_POINTS_ENABLED must be true or false');
   let staffPoints: AppConfig['staffPoints'] = null;
   if (env.BILLING_STAFF_POINTS_ENABLED === 'true') {
-    if (
-      !env.JWT_SECRET ||
-      env.JWT_SECRET.length < 32 ||
-      !env.INTERNAL_SERVICE_TOKEN ||
-      env.INTERNAL_SERVICE_TOKEN.length < 32
-    )
+    if (!env.JWT_SECRET || env.JWT_SECRET.length < 32)
+      throw new Error('Staff points require JWT_SECRET of at least 32 characters');
+    const internalToken = env.INTERNAL_SERVICE_TOKEN || undefined;
+    if (internalToken && (internalToken.length < 32 || /\s/.test(internalToken)))
       throw new Error(
-        'Staff points require JWT_SECRET and INTERNAL_SERVICE_TOKEN of at least 32 characters',
+        'Configured INTERNAL_SERVICE_TOKEN requires at least 32 characters without whitespace',
       );
     const usersUrl = connectionUrl(env.USERS_SERVICE_URL, 'USERS_SERVICE_URL', ['http:', 'https:']);
     const u = new URL(usersUrl);
@@ -95,7 +93,7 @@ export const loadConfig = (env: Env): AppConfig => {
     staffPoints = {
       jwtSecret: env.JWT_SECRET,
       usersUrl: u.origin,
-      internalToken: env.INTERNAL_SERVICE_TOKEN,
+      internalToken,
       timeoutMs: integer(env, 'STAFF_POINTS_USERS_TIMEOUT_MS', 3000, 10000),
       maxDelta: BigInt(integer(env, 'STAFF_POINTS_MAX_ABSOLUTE_DELTA', 50000, 2147483647)),
     };

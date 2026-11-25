@@ -14,18 +14,21 @@ export interface StaffUsersPort {
   verify(identity: StaffIdentity, userId: string): Promise<void>;
 }
 
-/** Proposed Users contract: auth/session/current staff validation precedes target lookup. */
+/** Users validates the staff JWT and revocation before looking up the recipient. */
 export class StaffUsersClient implements StaffUsersPort {
   constructor(
     private readonly origin: string,
-    private readonly token: string,
+    private readonly token: string | undefined,
     private readonly timeoutMs: number,
     private readonly request: typeof fetch = fetch,
   ) {}
   async verify(identity: StaffIdentity, userId: string) {
     try {
       const response = await this.request(`${this.origin}/internal/billing/users/${userId}`, {
-        headers: { authorization: identity.authorization, 'x-internal-token': this.token },
+        headers: {
+          authorization: identity.authorization,
+          ...(this.token ? { 'x-internal-token': this.token } : {}),
+        },
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: 'error',
       });

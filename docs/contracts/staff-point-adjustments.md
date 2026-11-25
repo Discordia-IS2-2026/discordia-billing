@@ -27,7 +27,11 @@ STAFF_POINTS_MAX_ABSOLUTE_DELTA=50000
 STAFF_POINTS_USERS_TIMEOUT_MS=3000
 ```
 
-El token interno requiere al menos 32 caracteres, y no reemplaza al JWT del actor.
+El token interno es opcional: ausente o vacío, Billing omite `x-internal-token`.
+Users sigue exigiendo JWT staff y revocación fail-closed. Si se configura, requiere
+al menos 32 caracteres sin espacios y debe coincidir en ambos servicios; nunca
+reemplaza al JWT del actor. No activar el secreto global sin coordinar sus otros
+consumidores. Mantener Users/Billing en red privada y `/internal/*` fuera del Gateway.
 El límite es un entero positivo configurable (hasta 2147483647); el timeout
 permite 1–10000 ms. URL Users sin credenciales, path, query ni fragmentos.
 Configurar este grupo en runtime mediante Infra es una integración pendiente;
@@ -116,7 +120,7 @@ Propuesto, **aún no implementado**:
 
 `GET /internal/billing/users/:userId`
 
-Headers: Bearer original del administrador y `x-internal-token` privado. No
+Headers: Bearer original del administrador y `x-internal-token` privado si está configurado. No
 aceptar un actor enviado en query/header de identidad como sustituto del JWT.
 Users autentica el servicio, verifica JWT, revocación **fail-closed**, existencia,
 estado activo y rol staff actuales del actor; después consulta al destinatario.

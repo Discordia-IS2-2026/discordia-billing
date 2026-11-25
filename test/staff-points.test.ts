@@ -174,6 +174,26 @@ test('Users failure, unimplemented route, malformed context, timeouts and revoke
   );
 });
 
+test('Users client omits an unconfigured service token but always forwards the staff Bearer', async () => {
+  for (const token of [undefined, '']) {
+    await new StaffUsersClient('http://users:8000', token, 500, async (_url, init) => {
+      assert.deepEqual(init?.headers, { authorization: identity.authorization });
+      return Response.json({
+        data: {
+          actor: { id: actorId, role: 'staff', status: 'active' },
+          user: { id: userId, role: 'user', status: 'suspended' },
+        },
+      });
+    }).verify(identity, userId);
+  }
+  await assert.rejects(
+    new StaffUsersClient('http://users', undefined, 500, async () =>
+      Response.json({}, { status: 401 }),
+    ).verify(identity, userId),
+    { status: 401 },
+  );
+});
+
 test('staff feature is opt-in with validated configuration and an absolute default limit of 50000', () => {
   const base = { DATABASE_URL: 'postgresql://test:test@localhost/billing' };
   assert.equal(loadConfig(base).staffPoints, null);
@@ -185,13 +205,19 @@ test('staff feature is opt-in with validated configuration and an absolute defau
     USERS_SERVICE_URL: 'http://users:8000',
   };
   assert.equal(loadConfig(env).staffPoints?.maxDelta, 50000n);
+  for (const token of [undefined, '']) {
+    const config = loadConfig({ ...env, INTERNAL_SERVICE_TOKEN: token }).staffPoints;
+    assert.equal(config?.internalToken, undefined);
+    assert.equal(config?.maxDelta, 50000n);
+  }
   assert.equal(
     loadConfig({ ...env, STAFF_POINTS_MAX_ABSOLUTE_DELTA: '100' }).staffPoints?.maxDelta,
     100n,
   );
   for (const change of [
     { JWT_SECRET: '' },
-    { INTERNAL_SERVICE_TOKEN: '' },
+    { INTERNAL_SERVICE_TOKEN: 'short' },
+    { INTERNAL_SERVICE_TOKEN: ' '.repeat(32) },
     { USERS_SERVICE_URL: 'http://user:password@users' },
     { STAFF_POINTS_MAX_ABSOLUTE_DELTA: '0' },
     { STAFF_POINTS_USERS_TIMEOUT_MS: '10001' },

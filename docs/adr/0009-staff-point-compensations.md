@@ -31,6 +31,20 @@ Gateway tendrá requireStaff, revocación fail-closed y rate limiting distribuid
 Son dependencias pendientes; no se modifica Gateway, Users o Infra en esta etapa.
 Billing ya verifica el JWT por sí mismo y no degrada a headers si falta el contrato.
 
+## Actualización: compatibilidad del secreto interno opcional
+
+Se mantiene el modelo de autorización acordado posteriormente con Users:
+JWT staff firmado más revocación fail-closed, como las suspensiones del Backoffice.
+No se consulta el estado/rol actual del actor en PostgreSQL; esas modificaciones
+deben revocar sesiones para cortar acceso antes del vencimiento del JWT.
+`INTERNAL_SERVICE_TOKEN` es una defensa adicional opcional, compatible con los
+endpoints internos existentes: ausente/vacío, no se envía ni exige; configurado,
+debe ser válido (>=32 caracteres sin espacios) y coincidir en Billing y Users.
+No hay fallback si un token configurado falta o no coincide. La ausencia del
+secreto no omite JWT, staff ni Redis. Se confía en el aislamiento de la red privada
+para la identidad del servicio, sin introducir firmas nuevas ni afectar otros
+consumidores del secreto global. Los puertos privados y `/internal/*` no se publican.
+
 ## Intento HTTP e identidad económica
 
 IdempotencyRecord ya permite scope actor/operación/clave, hash y respuesta; no hace

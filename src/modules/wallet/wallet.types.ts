@@ -1,4 +1,9 @@
-import type { LedgerEntry, LedgerEntryType, Wallet } from '../../generated/prisma/client.js';
+import type {
+  LedgerEntry,
+  LedgerEntryType,
+  Wallet,
+  Prisma,
+} from '../../generated/prisma/client.js';
 
 export interface WalletMovementInput {
   userId: string;
@@ -25,6 +30,10 @@ export interface MovementResult {
 }
 
 export interface WalletStore {
+  applyInTransaction?(
+    tx: Prisma.TransactionClient,
+    input: WalletMovementInput,
+  ): Promise<MovementResult>;
   getOrCreate(userId: string): Promise<Wallet>;
   apply(input: ValidatedMovement): Promise<MovementResult>;
 }

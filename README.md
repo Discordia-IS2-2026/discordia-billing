@@ -1,5 +1,27 @@
 # Discordia Billing
 
+## Ajustes administrativos de puntos
+
+Endpoints staff `GET /billing/staff/users/:userId/wallet`,
+`GET /billing/staff/users/:userId/wallet/movements` y
+`POST /billing/staff/users/:userId/point-adjustments` (Idempotency-Key obligatoria).
+Compensaciones positivas/negativas, motivo y actor auditados, sin autoajustes ni
+saldos negativos; límite configurable de 50000 puntos por operación. Los rechazos
+definitivos cierran la clave; los replays conservan el saldo histórico del movimiento.
+
+Deshabilitado por defecto. Antes de activarlo hay que integrar el contrato interno
+de Users y la autorización/revocación fail-closed y rate limiting de Gateway.
+Billing verifica JWT por sí mismo y no opera si la dependencia falta. No se crea UI
+ni Premium manual. Ver [contrato, entorno y dependencias](docs/contracts/staff-point-adjustments.md)
+y [ADR-0009](docs/adr/0009-staff-point-compensations.md). No requiere migraciones.
+
+`INTERNAL_SERVICE_TOKEN` es opcional: ausente/vacío, Billing consulta Users solo
+con el Bearer del administrador; JWT staff y revocación siguen siendo obligatorios.
+Si se configura, debe coincidir en ambos servicios y tener al menos 32 caracteres
+sin espacios. No habilitar el secreto global solo para esta funcionalidad: otros
+consumidores internos pueden requerir adaptación. Sin él se confía además en la
+red privada; no publicar `/internal/*` ni los puertos privados de Users/Billing.
+
 ### Ciclo de verificación y límites del proveedor
 
 La migración aditiva `20261121000000_verification_lifecycle` incorpora cierre de

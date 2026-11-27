@@ -1,6 +1,10 @@
 import type { Logger } from 'pino';
 import { createServer, type Server } from 'node:http';
 import { createApp } from './app.js';
+import { StaffAuth } from './modules/staff-points/staff.auth.js';
+import { StaffUsersClient } from './modules/staff-points/staff-users.client.js';
+import { StaffPointsRepository } from './modules/staff-points/staff-points.repository.js';
+import { StaffPointsService } from './modules/staff-points/staff-points.service.js';
 import type { AppConfig } from './config/index.js';
 import type { DatabaseProbe } from './health/health.js';
 import { createDatabase } from './infra/database/prisma.js';
@@ -144,6 +148,22 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
         )
       : undefined;
   const server = createApp({
+    staffPoints:
+      config.staffPoints && database.client
+        ? {
+            auth: new StaffAuth(config.staffPoints.jwtSecret),
+            service: new StaffPointsService(
+              new StaffPointsRepository(database.client),
+              new StaffUsersClient(
+                config.staffPoints.usersUrl,
+                config.staffPoints.internalToken,
+                config.staffPoints.timeoutMs,
+              ),
+              config.staffPoints.maxDelta,
+              logger,
+            ),
+          }
+        : undefined,
     database,
     logger,
     readinessTimeoutMs: config.database.timeoutMs,

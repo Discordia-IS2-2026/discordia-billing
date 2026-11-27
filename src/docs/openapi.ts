@@ -6,6 +6,10 @@ import { premiumPaths } from '../modules/premium/premium.openapi.js';
 import { cancellationPaths } from '../modules/subscriptions/cancellation.openapi.js';
 import { pointPaymentPaths } from '../modules/points/payments.openapi.js';
 import { publicPointPaths, publicPointSchemas } from '../modules/points/public.openapi.js';
+import {
+  staffPointPaths,
+  staffPointSchemas,
+} from '../modules/staff-points/staff-points.openapi.js';
 
 const healthSchema = {
   type: 'object',
@@ -40,7 +44,7 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Authenticated points catalog, hosted purchases, own wallet/ledger and verified Orders fulfillment; no boosts. Domain authentication belongs to Gateway on a private network. Premium and Points notifications use independent authentication on the public notifications-only listener.',
+      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Authenticated points catalog, hosted purchases, own wallet/ledger and verified Orders fulfillment; no boosts. Ordinary identity is delegated to Gateway on a private network. Staff adjustments additionally verify signed JWT and current authority through Users. Premium and Points notifications use independent authentication on the public notifications-only listener.',
   },
   paths: {
     ...subscriptionPaths,
@@ -48,6 +52,7 @@ export const openApi = {
     ...cancellationPaths,
     ...pointPaymentPaths,
     ...publicPointPaths,
+    ...staffPointPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',
@@ -116,6 +121,13 @@ export const openApi = {
   },
   components: {
     securitySchemes: {
+      staffBearer: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description:
+          'Required signed HS256 staff access JWT. Independently verified by Billing; x-user-id/x-user-role never authenticate these endpoints. Current authority and session are verified through Users.',
+      },
       gatewayBearer: {
         type: 'http',
         scheme: 'bearer',
@@ -127,6 +139,7 @@ export const openApi = {
     schemas: {
       ...subscriptionSchemas,
       ...publicPointSchemas,
+      ...staffPointSchemas,
       ProblemDetails: {
         type: 'object',
         required: ['type', 'title', 'status', 'detail', 'code', 'instance', 'requestId'],

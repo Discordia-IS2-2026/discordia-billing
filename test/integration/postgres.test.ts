@@ -16,6 +16,7 @@ import { subscriptionTests } from './subscriptions.js';
 import { premiumTests } from './premium.js';
 import { cancellationTests } from './cancellation.js';
 import { walletTests } from './wallet.js';
+import { boostTests } from './boosts.js';
 import { pointsTests } from './points.js';
 import { pointCheckoutTests } from './point-checkout.js';
 import { pointsSandboxTests } from './points-sandbox.js';
@@ -328,6 +329,7 @@ test('PostgreSQL infrastructure on an isolated fresh database', { timeout: 90000
   await premiumTests(t, database.client, url);
   await cancellationTests(t, database.client);
   await walletTests(t, database.client, url);
+  await boostTests(t, database.client);
   await pointsTests(t, database.client, url);
   await pointCheckoutTests(t, database.client, url);
   await pointsSandboxTests(t, database.client);

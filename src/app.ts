@@ -17,6 +17,7 @@ import {
   type PublicPointsApi,
 } from './modules/points/public.controller.js';
 import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
+import { BoostsController, isBoostsPath, type BoostsApi } from './modules/boosts/index.js';
 import {
   notificationPath,
   type NotificationsController,
@@ -47,6 +48,8 @@ export interface AppDependencies {
   premium?: Pick<PremiumRepository, 'benefits'> & Partial<Pick<PremiumRepository, 'badges'>>;
   cancellations?: CancellationApi;
   points?: PublicPointsApi;
+  boosts?: BoostsApi;
+  internalToken?: string;
 }
 
 export const createApp = ({
@@ -60,11 +63,14 @@ export const createApp = ({
   premium,
   cancellations,
   points,
+  boosts,
+  internalToken,
 }: AppDependencies) => {
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
   const cancellationController = cancellations ? new CancellationController(cancellations) : null;
   const pointsController = points ? new PublicPointsController(points) : null;
   const staffController = staffPoints ? new StaffPointsController(staffPoints) : null;
+  const boostsController = boosts ? new BoostsController(boosts, internalToken) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
@@ -89,6 +95,17 @@ export const createApp = ({
             'Points storage is not configured',
           );
         await pointsController.handle(req, res, pathname!);
+        return;
+      }
+      if (isBoostsPath(pathname ?? '')) {
+        if (!boostsController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BOOSTS_UNAVAILABLE',
+            'Boost charges are not configured',
+          );
+        await boostsController.handle(req, res, pathname!);
         return;
       }
       if (pathname === pointsNotificationPath && pointNotifications) {

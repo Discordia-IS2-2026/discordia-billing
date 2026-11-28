@@ -98,7 +98,7 @@ Con Gateway usá Authorize con tu JWT y dejá vacío ese campo. No se modificó 
 - `src/modules/outbox`: envelope y escritura de eventos en la transacción del dominio.
 - `src/modules/idempotency`: almacenamiento de respuestas confirmadas y detección de claves reutilizadas.
 
-Existen módulos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), sin boosts. La API de usuario se documenta en [Puntos HTTP](docs/contracts/points-http.md). La migración inicial
+Existen módulos de wallet/ledger, catálogo de puntos, checkouts Orders y acreditación verificada (ver abajo), y el cobro de boosts de servidor ([contrato](docs/contracts/server-boosts.md)). La API de usuario se documenta en [Puntos HTTP](docs/contracts/points-http.md). La migración inicial
 `20261105000000_infrastructure` crea solamente OutboxEvent e IdempotencyRecord, sus PK, índice y CHECKs.
 Se ejecuta en una transacción PostgreSQL. Los UUID por defecto se generan en Prisma; inserts SQL directos
 deben suministrarlos. Los CHECKs manuales validan versión >= 0, nombres/claves no vacíos, SHA-256 hexadecimal

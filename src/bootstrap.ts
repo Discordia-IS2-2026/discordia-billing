@@ -25,6 +25,8 @@ import { CancellationRepository } from './modules/subscriptions/cancellation.rep
 import { CancellationService } from './modules/subscriptions/cancellation.service.js';
 import type { CancellationApi } from './modules/subscriptions/cancellation.controller.js';
 import { PointsRepository, PointsService } from './modules/points/index.js';
+import { BoostsService } from './modules/boosts/index.js';
+import { WalletRepository, WalletService } from './modules/wallet/index.js';
 import { seedPointPackages } from './modules/points/seed.js';
 import { MercadoPagoOrdersProvider } from './infra/payments/mercado-pago-orders.provider.js';
 import { PointCheckoutRepository } from './modules/points/checkout.repository.js';
@@ -180,6 +182,13 @@ export const bootstrap = (config: AppConfig, dependencies: BootstrapDependencies
             pointCheckouts ?? null,
           )
         : undefined,
+    boosts: database.client
+      ? new BoostsService(
+          new WalletService(new WalletRepository(database.client)),
+          config.boosts.pricePoints,
+        )
+      : undefined,
+    internalToken: config.boosts.internalToken,
   });
   // Only expose this listener through ngrok. The private application trusts
   // Gateway identity headers and must NOT be published as an unauthenticated API.

@@ -2,6 +2,7 @@ import {
   subscriptionPaths,
   subscriptionSchemas,
 } from '../modules/subscriptions/subscriptions.openapi.js';
+import { boostPaths } from '../modules/boosts/boosts.openapi.js';
 import { premiumPaths } from '../modules/premium/premium.openapi.js';
 import { cancellationPaths } from '../modules/subscriptions/cancellation.openapi.js';
 import { pointPaymentPaths } from '../modules/points/payments.openapi.js';
@@ -44,7 +45,7 @@ export const openApi = {
     title: 'Discordia Billing',
     version: '0.1.0',
     description:
-      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Authenticated points catalog, hosted purchases, own wallet/ledger and verified Orders fulfillment; no boosts. Ordinary identity is delegated to Gateway on a private network. Staff adjustments additionally verify signed JWT and current authority through Users. Premium and Points notifications use independent authentication on the public notifications-only listener.',
+      'Premium catalog, hosted subscriptions, renewal cancellation and dated benefits. Authenticated points catalog, hosted purchases, own wallet/ledger and verified Orders fulfillment; server boost quote (Servers registers boosts and Billing debits their price). Ordinary identity is delegated to Gateway on a private network. Staff adjustments additionally verify signed JWT and current authority through Users. Premium and Points notifications use independent authentication on the public notifications-only listener.',
   },
   paths: {
     ...subscriptionPaths,
@@ -53,6 +54,7 @@ export const openApi = {
     ...pointPaymentPaths,
     ...publicPointPaths,
     ...staffPointPaths,
+    ...boostPaths,
     '/livez': {
       get: {
         operationId: 'getLiveness',

@@ -30,6 +30,7 @@ export interface AppConfig {
       publicPort: number;
     } | null;
   };
+  boosts: { pricePoints: bigint; internalToken: string | undefined };
   premium: {
     collectorId: string;
     liveMode: boolean;
@@ -232,6 +233,10 @@ export const loadConfig = (env: Env): AppConfig => {
       checkoutCollectorId: checkoutEnabled ? pointsProvider!.collectorId : null,
       provider: pointsProvider,
       payments: pointPayments,
+    },
+    boosts: {
+      pricePoints: BigInt(integer(env, 'BOOST_PRICE_POINTS', 100, 1000000)),
+      internalToken: env.INTERNAL_SERVICE_TOKEN || undefined,
     },
     premium,
   };

@@ -322,18 +322,53 @@ No se registran headers, bodies, connection strings ni errores crudos de drivers
 
 ## Verificaciones
 
+Usar Node.js 24 (`.node-version`, en línea con `engines.node >=24` y el Dockerfile).
+Con nvm: `nvm install "$(cat .node-version)"` y `nvm use "$(cat .node-version)"`.
+Desde la raíz del repositorio:
+
 ```bash
-npm run prisma:validate
-npm run prisma:generate
+npm ci
+# URL ficticia solo para validar/generar el schema; no necesita PostgreSQL.
+DATABASE_URL=postgresql://billing_test:unused@127.0.0.1:1/billing_ci_unused npm run prisma:validate
+DATABASE_URL=postgresql://billing_test:unused@127.0.0.1:1/billing_ci_unused npm run prisma:generate
 npm run check
 npm run test:coverage
+```
+
+`check` ejecuta formato, lint, TypeScript de producción/tests, unitarios/HTTP y build.
+`test:coverage` requiere Docker: ejecuta unitarios e integración en secuencia y comprueba
+el resultado combinado. No alcanza con ejecutar una suite para satisfacer el gate.
+También se pueden ejecutar las suites por separado:
+
+```bash
+npm test
 npm run test:integration
 npm run test:integration:coverage
 ```
 
-`npm test` y cobertura ejecutan unitarios/HTTP con recursos inyectados; no requieren Docker. La cobertura
-nativa de Node mide los módulos cargados, excluye código generado y no incluye automáticamente el entrypoint
-src/index.ts. El arranque real de la aplicación también se verifica con la imagen Docker.
+`npm test` ejecuta unitarios/HTTP con recursos inyectados y no requiere Docker. Mercado Pago,
+Users y otros proveedores se simulan con transportes/clientes inyectados o listeners de loopback;
+no se usan credenciales reales ni se realizan pagos o cancelaciones externas.
+
+La cobertura global usa `c8` sobre V8, configurado en `.c8rc.json`: cuenta **todo
+`src/**/*.ts`**, incluso archivos no cargados por ninguna prueba, y excluye únicamente
+`src/generated/**` (cliente Prisma). No se excluyen CLI, entrypoints ni repositorios
+para mejorar porcentajes. Se exige **70 % como mínimo en líneas, sentencias, funciones
+y ramas**, globalmente, no por archivo. El comando falla si no se alcanza cualquiera
+de esos cuatro valores. Los reportes LCOV y HTML se generan en `coverage/`, ignorado por Git
+y por las herramientas de formato/lint.
+
+Se fija `c8` 9.1.0 como dependencia de desarrollo, validada con Node 24. La versión
+12 evaluada agregaba avisos transitivos de seguridad de glob/minimatch; la versión
+seleccionada evita esos avisos nuevos sin cambiar alcance, métricas ni umbrales.
+
+La medición nativa anterior consideraba solamente módulos cargados. La cobertura global
+de unitarios e integración reemplaza ese criterio; `test:integration:coverage` conserva su
+reporte nativo como diagnóstico de esa suite, no como sustituto del gate combinado.
+`npm run test:coverage:report` combina los datos V8 ya recolectados en `coverage/raw/`
+y exige el mismo umbral; no ejecuta tests ni consulta servicios. Para una comprobación
+local completa y sin datos de ejecuciones anteriores usar siempre `npm run test:coverage`,
+que inicia una colección nueva.
 
 Las integraciones requieren Docker y crean un contenedor PostgreSQL 16 nuevo, puerto aleatorio ligado a
 127.0.0.1, contraseña aleatoria y datos en tmpfs. El runner genera la URL; ignora DATABASE_URL y .env como
@@ -349,6 +384,39 @@ falla de confirmación local, catálogo y upgrade desde la migración anterior c
 Las pruebas de cobros incluyen duplicados concurrentes, orden de eventos, períodos, rollback,
 leases recuperables, pérdida de notificaciones, fallos de proveedor y aislamiento del listener público.
 Los adaptadores se prueban con transporte HTTP simulado, sin crear ni cobrar suscripciones reales en MP.
+
+### GitHub Actions y protección de ramas
+
+`.github/workflows/ci.yml` se ejecuta en cada push y pull request. Reutiliza
+checkout/setup-node v4, `.node-version`, caché de npm y `npm ci`.
+Hay dos jobs independientes y un gate dependiente de ambos:
+
+- **Billing checks**: schema Prisma, generación del cliente, formato, lint,
+  TypeScript, unitarios/HTTP, datos V8 y build (timeout de 15 minutos).
+- **Billing PostgreSQL integration**: ejecuta el runner aislado existente con
+  PostgreSQL 16 y recolecta datos V8 (timeout de 15 minutos). No se agrega un segundo
+  PostgreSQL como service de Actions: el runner ya administra su propio contenedor.
+  La suite verifica primero la base sin migrar; después aplica `prisma migrate deploy`
+  sobre esa misma base temporal, comprueba deploy repetido/drift, seeds y restricciones.
+  No ejecutar un deploy previo por fuera del runner ni proporcionar URLs desplegadas.
+- **Billing coverage (70%)**: descarga los dos artefactos V8 y ejecuta
+  `test:coverage:report` sobre la unión de unitarios e integración (timeout de 10 minutos).
+  No se exige por separado cobertura de unitarios contra código que se prueba con PostgreSQL.
+
+Los jobs no arrancan Billing con configuración real ni usan `.env` o secretos de producción.
+La URL ficticia del workflow solo permite validar/generar Prisma; el runner reemplaza
+el destino por su URL aleatoria de prueba. No hay RabbitMQ, Redis ni servicios de pago
+necesarios para estas pruebas. Los reportes y datos V8 se conservan como artefactos
+durante 7 días. El permiso del workflow es solo `contents: read`, sin credenciales
+Git persistentes; una nueva ejecución cancela la anterior para la misma referencia.
+
+Después de subir el workflow y obtener su primera ejecución, configurar manualmente
+las reglas de `main` y `dev`: exigir pull request y **los tres checks anteriores**,
+no solo el de cobertura. Si un job falla, la cobertura dependiente puede quedar omitida,
+pero el check fallido debe impedir el merge. Opcionalmente exigir la rama actualizada
+con su base según la política del equipo. Estos cambios no modifican reglas remotas.
+La ejecución alojada y la carga/descarga de artefactos se verifican al correr Actions
+por primera vez; localmente se verifican comandos, aislamiento, umbrales y YAML.
 
 ## Docker
 

@@ -138,6 +138,14 @@ export async function pointsHttpTests(t: TestContext, db: PrismaClient) {
         const body = await purchaseBody(replay);
         assert.equal(body.data.checkout.status, 'READY');
         assert.ok(body.data.checkout.checkoutUrl);
+        // Another device can discover this exact intention without creating/reconciling it.
+        const listed = (await (
+          await get('/billing/me/point-purchases?status=PENDING_PAYMENT')
+        ).json()) as Awaited<ReturnType<PublicPointsService['purchases']>>;
+        assert.deepEqual(
+          listed.data.find((p) => p.id === id),
+          { ...body.data, idempotencyKey: key },
+        );
         assert.equal(posts, 1);
         assert.equal(
           await db.pointPurchase.count({ where: { userId: actor, idempotencyKey: key } }),
@@ -229,6 +237,98 @@ export async function pointsHttpTests(t: TestContext, db: PrismaClient) {
         assert.equal(rejectedReplay.status, 200);
         assert.equal((await purchaseBody(rejectedReplay)).data.status, 'FAILED');
         assert.equal(posts, count + 1);
+      },
+    );
+
+    await t.test(
+      'purchase listing paginates equal timestamps, filters public expiry, isolates actors and never calls the provider or writes',
+      async () => {
+        const owner = randomUUID();
+        const createdAt = new Date(Date.now() - 3600000);
+        const add = (userId: string, expired = false) =>
+          db.pointPurchase.create({
+            data: {
+              userId,
+              packageId: pack.id,
+              idempotencyKey: randomUUID(),
+              packageCode: pack.code,
+              packageName: pack.name,
+              points: pack.points,
+              amountMinor: pack.amountMinor,
+              currency: pack.currency,
+              createdAt,
+              expiresAt: new Date(Date.now() + (expired ? -1800000 : 1800000)),
+            },
+          });
+        const pending = await Promise.all([add(owner), add(owner), add(owner)]);
+        const expired = await add(owner, true);
+        await add(other);
+        const before = await db.pointPurchase.findMany({
+          where: { userId: owner },
+          orderBy: { id: 'asc' },
+        });
+        const counts = {
+          posts,
+          reads,
+          payments: await db.pointPayment.count(),
+          ledger: await db.ledgerEntry.count(),
+        };
+        const page = async (query: string) => {
+          const response = await get('/billing/me/point-purchases?' + query, owner);
+          assert.equal(response.status, 200);
+          assert.equal(response.headers.get('cache-control'), 'no-store');
+          return (await response.json()) as Awaited<ReturnType<PublicPointsService['purchases']>>;
+        };
+        const first = await page('status=PENDING_PAYMENT&limit=2');
+        assert.equal(first.data.length, 2);
+        assert.ok(first.nextCursor);
+        const second = await page('status=PENDING_PAYMENT&limit=2&cursor=' + first.nextCursor);
+        assert.equal(second.nextCursor, null);
+        const all = [...first.data, ...second.data];
+        assert.deepEqual(
+          all.map((p) => p.id),
+          pending
+            .map((p) => p.id)
+            .sort()
+            .reverse(),
+        );
+        assert.deepEqual(
+          all.map((p) => p.idempotencyKey).sort(),
+          pending.map((p) => p.idempotencyKey).sort(),
+        );
+        const old = await page('status=EXPIRED');
+        assert.deepEqual(
+          old.data.map((p) => p.id),
+          [expired.id],
+        );
+        assert.equal(old.data[0]!.status, 'EXPIRED');
+        assert.equal(old.data[0]!.checkout, null);
+        assert.equal((await page('status=PAYMENT_CONFIRMED')).data.length, 0);
+        assert.equal((await page('')).data.length, 4);
+        assert.equal(
+          (await get('/billing/me/point-purchases?status=FAILED&cursor=' + first.nextCursor, owner))
+            .status,
+          400,
+        );
+        assert.deepEqual(await (await get('/billing/me/point-purchases', randomUUID())).json(), {
+          data: [],
+          nextCursor: null,
+        });
+        for (const field of ['userId', 'providerOrderId', 'leaseToken', 'paymentReviewCode'])
+          assert.ok(!JSON.stringify(all).includes(field));
+        assert.deepEqual(
+          await db.pointPurchase.findMany({ where: { userId: owner }, orderBy: { id: 'asc' } }),
+          before,
+        );
+        assert.deepEqual(
+          {
+            posts,
+            reads,
+            payments: await db.pointPayment.count(),
+            ledger: await db.ledgerEntry.count(),
+          },
+          counts,
+        );
       },
     );
 

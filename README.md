@@ -281,6 +281,10 @@ Configuración, CLI y límites en
 - `POST /billing/me/point-purchases`: body `{ "packageId": "uuid" }` y
   `Idempotency-Key` obligatoria; 201/200/202 con compra y checkout explícitos.
 - `GET /billing/me/point-purchases/:purchaseId`: compra propia, sin consulta remota.
+- `GET /billing/me/point-purchases?status=PENDING_PAYMENT&limit=20&cursor=...`:
+  compras propias paginadas, de más recientes a antiguas, para recuperar checkouts
+  entre dispositivos. Filtro de estado opcional, límite 1–100, clave original de
+  cada intención solo para su propietario. Solo PostgreSQL; no consulta MP ni reconcilia.
 - `GET /billing/me/wallet`: saldo propio; consultar no crea una wallet.
 - `GET /billing/me/wallet/movements?limit=50&cursor=1`: ledger propio por versión.
 

@@ -26,7 +26,7 @@ const errors = {
   '503': problem('POINTS_UNAVAILABLE or POINT_CHECKOUT_UNAVAILABLE'),
 };
 const purchase = envelope(ref('PointPurchase'));
-export const publicPointSchemas = {
+const schemas = {
   PointPackage: {
     type: 'object',
     additionalProperties: false,
@@ -119,6 +119,23 @@ export const publicPointSchemas = {
     },
   },
 };
+export const publicPointSchemas = {
+  ...schemas,
+  PointPurchaseListItem: {
+    ...schemas.PointPurchase,
+    required: [...schemas.PointPurchase.required, 'idempotencyKey'],
+    properties: {
+      ...schemas.PointPurchase.properties,
+      idempotencyKey: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 128,
+        description:
+          'Original owner-scoped key; use only to retry this exact intention and package',
+      },
+    },
+  },
+};
 const base = { tags: ['Points'], security: [{ gatewayBearer: [] }] };
 export const publicPointPaths = {
   '/billing/point-packages': {
@@ -136,12 +153,51 @@ export const publicPointPaths = {
     },
   },
   '/billing/me/point-purchases': {
+    get: {
+      ...base,
+      operationId: 'listOwnPointPurchases',
+      summary: 'List own local point purchases, newest first; read-only',
+      description:
+        'Gateway identity only; userId is not accepted. Keyset pagination by createdAt and id descending. The opaque cursor is bound to the status filter. No fixed cross-page snapshot; concurrent changes appear on refresh. EXPIRED includes pending intentions past expiresAt, without mutating them. Never queries Mercado Pago or reconciles. Includes the original idempotencyKey only for the authenticated owner, to recover an existing intention on another device; never generate a replacement key for a retry.',
+      parameters: [
+        {
+          in: 'query',
+          name: 'status',
+          schema: { type: 'string', enum: Object.values(PointPurchaseStatus) },
+        },
+        {
+          in: 'query',
+          name: 'limit',
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+        },
+        {
+          in: 'query',
+          name: 'cursor',
+          schema: { type: 'string', maxLength: 256 },
+          description: 'Opaque nextCursor from the preceding page, with the same status filter',
+        },
+      ],
+      responses: {
+        ...errors,
+        '200': json(
+          {
+            type: 'object',
+            required: ['data', 'nextCursor'],
+            properties: {
+              data: { type: 'array', items: ref('PointPurchaseListItem') },
+              nextCursor: { type: 'string', nullable: true },
+            },
+          },
+          'Own purchase snapshots and resumable checkout URLs; Cache-Control: no-store',
+        ),
+      },
+    },
     post: {
       ...base,
       operationId: 'startPointPurchase',
       summary: 'Reserve a purchase and create or recover its checkout',
       description:
-        'Requires Gateway JWT. The existing /billing proxy covers this route. Gateway MUST add a route-specific per-user rate limit (recommended 5/minute, burst 5); this limiter remains pending outside Billing. Preserve Idempotency-Key and strip spoofed identity headers. Retries use the same key and packageId; different parameters return 409. No payment or point credit is inferred from checkout/redirect. UNCERTAIN recovers the same order; no second order is created.',
+        'Requires Gateway JWT. The existing /billing proxy covers this route with a Redis per-user POST rate limit (default 5/minute). Preserve Idempotency-Key and strip spoofed identity headers. Retries use the same key and packageId; different parameters return 409. No payment or point credit is inferred from checkout/redirect. UNCERTAIN recovers the same order; no second order is created.',
       parameters: [
         {
           in: 'header',
@@ -185,7 +241,7 @@ export const publicPointPaths = {
         ),
         '413': problem('PAYLOAD_TOO_LARGE: maximum JSON size 16 KiB'),
         '415': problem('JSON_REQUIRED'),
-        '429': problem('Gateway rate limit reached (integration required)'),
+        '429': problem('Gateway rate limit reached; respect Retry-After and preserve the key'),
       },
     },
   },

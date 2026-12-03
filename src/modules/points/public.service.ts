@@ -3,8 +3,10 @@ import type { PointCheckoutService } from './checkout.service.js';
 import { PointsError } from './points.types.js';
 import type { PointsService } from './points.service.js';
 import type { PublicPointsRepository } from './public.repository.js';
+import { purchaseCursor, type PurchasePage } from './public.dto.js';
 
-type Store = Pick<PublicPointsRepository, 'purchase' | 'wallet' | 'movements'>;
+type Store = Pick<PublicPointsRepository, 'purchase' | 'purchases' | 'wallet' | 'movements'>;
+type PurchaseRow = NonNullable<Awaited<ReturnType<Store['purchase']>>>;
 
 export class PublicPointsService {
   constructor(
@@ -57,35 +59,47 @@ export class PublicPointsService {
   async purchase(userId: string, id: string) {
     const p = await this.store.purchase(userId, id);
     if (!p) throw new PointsError('POINT_PURCHASE_NOT_FOUND');
-    const expired = p.expiresAt <= new Date();
+    return { data: this.purchaseData(p, new Date()) };
+  }
+
+  async purchases(userId: string, page: PurchasePage) {
+    const now = new Date();
+    const rows = await this.store.purchases(userId, page, now);
+    const result = rows.slice(0, page.limit);
+    return {
+      data: result.map((p) => ({ ...this.purchaseData(p, now), idempotencyKey: p.idempotencyKey })),
+      nextCursor: rows.length > page.limit ? purchaseCursor(result.at(-1)!, page.status) : null,
+    };
+  }
+
+  private purchaseData(p: PurchaseRow, now: Date) {
+    const expired = p.expiresAt <= now;
     const c = p.checkout;
     return {
-      data: {
-        id: p.id,
-        packageId: p.packageId,
-        packageName: p.packageName,
-        points: String(p.points),
-        amountMinor: String(p.amountMinor),
-        currency: p.currency,
-        status: expired && p.status === 'PENDING_PAYMENT' ? 'EXPIRED' : p.status,
-        createdAt: p.createdAt.toISOString(),
-        expiresAt: p.expiresAt.toISOString(),
-        creditedAt: p.creditedAt?.toISOString() ?? null,
-        reviewRequired: p.paymentReviewRequired || c?.status === 'REVIEW_REQUIRED',
-        checkout: c
-          ? {
-              status: expired && c.status === 'READY' ? 'EXPIRED' : c.status,
-              checkoutUrl:
-                !expired &&
-                !p.paymentReviewRequired &&
-                p.status === 'PENDING_PAYMENT' &&
-                c.status === 'READY' &&
-                c.providerStatus === 'created'
-                  ? c.checkoutUrl
-                  : null,
-            }
-          : null,
-      },
+      id: p.id,
+      packageId: p.packageId,
+      packageName: p.packageName,
+      points: String(p.points),
+      amountMinor: String(p.amountMinor),
+      currency: p.currency,
+      status: expired && p.status === 'PENDING_PAYMENT' ? 'EXPIRED' : p.status,
+      createdAt: p.createdAt.toISOString(),
+      expiresAt: p.expiresAt.toISOString(),
+      creditedAt: p.creditedAt?.toISOString() ?? null,
+      reviewRequired: p.paymentReviewRequired || c?.status === 'REVIEW_REQUIRED',
+      checkout: c
+        ? {
+            status: expired && c.status === 'READY' ? 'EXPIRED' : c.status,
+            checkoutUrl:
+              !expired &&
+              !p.paymentReviewRequired &&
+              p.status === 'PENDING_PAYMENT' &&
+              c.status === 'READY' &&
+              c.providerStatus === 'created'
+                ? c.checkoutUrl
+                : null,
+          }
+        : null,
     };
   }
 

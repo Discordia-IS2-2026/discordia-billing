@@ -3,13 +3,18 @@ import { HttpError } from '../../http/errors.js';
 import { getUserId } from '../../http/identity.js';
 import { readJson, sendJson } from '../../http/json.js';
 import { parseIdempotencyKey } from '../subscriptions/subscriptions.dto.js';
-import { parsePointPurchase, parsePointsQuery, parsePurchaseId } from './public.dto.js';
+import {
+  parsePointPurchase,
+  parsePointsQuery,
+  parsePurchaseId,
+  parsePurchaseQuery,
+} from './public.dto.js';
 import { PointsError } from './points.types.js';
 import type { PublicPointsService } from './public.service.js';
 
 export type PublicPointsApi = Pick<
   PublicPointsService,
-  'packages' | 'start' | 'purchase' | 'wallet' | 'movements'
+  'packages' | 'start' | 'purchase' | 'purchases' | 'wallet' | 'movements'
 >;
 export function isPointsPath(path: string) {
   return (
@@ -27,24 +32,28 @@ export class PublicPointsController {
 
   async handle(req: IncomingMessage, res: ServerResponse, path: string) {
     const actor = getUserId(req.headers).toLowerCase();
-    const method = path === '/billing/me/point-purchases' ? 'POST' : 'GET';
-    if (req.method !== method)
-      throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', `Use ${method}`, {
-        Allow: method,
+    const collection = path === '/billing/me/point-purchases';
+    const allowed = collection ? 'GET, POST' : 'GET';
+    if (req.method !== 'GET' && !(collection && req.method === 'POST'))
+      throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', `Use ${allowed}`, {
+        Allow: allowed,
       });
+    const query = new URL(req.url!, 'http://billing').searchParams;
+    const listing = collection && req.method === 'GET';
     const page = parsePointsQuery(
-      new URL(req.url!, 'http://billing').searchParams,
+      listing ? new URLSearchParams() : query,
       path.endsWith('/movements'),
     );
     try {
-      if (method === 'POST') {
+      if (req.method === 'POST') {
         const key = parseIdempotencyKey(req.headers);
         const input = parsePointPurchase(await readJson(req));
         const result = await this.service.start(actor, key, input);
         sendJson(res, result.status, result.body);
       } else {
-        const result =
-          path === '/billing/point-packages'
+        const result = listing
+          ? await this.service.purchases(actor, parsePurchaseQuery(query))
+          : path === '/billing/point-packages'
             ? await this.service.packages()
             : path === '/billing/me/wallet'
               ? await this.service.wallet(actor)

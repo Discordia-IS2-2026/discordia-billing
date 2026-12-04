@@ -6,7 +6,12 @@ import { createApp } from '../src/app.js';
 import { createLogger } from '../src/logging/logger.js';
 import { PublicPointsService } from '../src/modules/points/public.service.js';
 import { PointsError } from '../src/modules/points/points.types.js';
-import { parsePointPurchase, parsePointsQuery } from '../src/modules/points/public.dto.js';
+import {
+  parsePointPurchase,
+  parsePointsQuery,
+  parsePurchaseQuery,
+  purchaseCursor,
+} from '../src/modules/points/public.dto.js';
 import { openApi } from '../src/docs/openapi.js';
 import type { PointPurchase } from '../src/generated/prisma/client.js';
 
@@ -69,6 +74,7 @@ test('public points service fails closed without checkout, expires replays and n
   let starts = 0;
   const store = {
     purchase: async () => ({ ...p, checkout: null }),
+    purchases: async () => [],
     wallet: async () => null,
     movements: async () => [],
   };
@@ -123,6 +129,13 @@ test('points HTTP routes validate identity/parameters, preserve Problem Details 
   const p = fixture();
   const service = new PublicPointsService(
     {
+      purchases: async (userId, page) => {
+        assert.equal(userId, actor);
+        assert.equal(page.limit, 2);
+        assert.equal(page.status, 'PENDING_PAYMENT');
+        calls++;
+        return [{ ...p, checkout: null }];
+      },
       purchase: async (userId, id) => {
         assert.equal(userId, actor);
         return id === p.id ? { ...p, checkout: null } : null;
@@ -182,6 +195,25 @@ test('points HTTP routes validate identity/parameters, preserve Problem Details 
   ];
   for (const path of paths) assert.equal((await fetch(base + path)).status, 401);
   assert.equal(calls, 0);
+  const listing = await fetch(base + '/billing/me/point-purchases?status=PENDING_PAYMENT&limit=2', {
+    headers,
+  });
+  assert.equal(listing.status, 200);
+  assert.deepEqual(await listing.json(), {
+    data: [{ ...(await service.purchase(actor, p.id)).data, idempotencyKey: p.idempotencyKey }],
+    nextCursor: null,
+  });
+  for (const query of [
+    'userId=' + actor,
+    'status=bad',
+    'status=PENDING_PAYMENT&status=FAILED',
+    'limit=101',
+    'cursor=bad',
+  ])
+    assert.equal(
+      (await fetch(base + '/billing/me/point-purchases?' + query, { headers })).status,
+      400,
+    );
   for (const path of [paths[0]!, paths[3]!]) {
     const response = await fetch(base + path, { headers });
     assert.equal(response.status, 200);
@@ -234,4 +266,26 @@ test('points HTTP routes validate identity/parameters, preserve Problem Details 
   assert.equal((await fetch(base + paths[0], { method: 'DELETE', headers })).status, 405);
   for (const path of paths.slice(0, 2).concat(paths.slice(3))) assert.ok(path in openApi.paths);
   assert.ok('/billing/me/point-purchases/{purchaseId}' in openApi.paths);
+});
+
+test('purchase cursors are canonical, exclusive and bound to the status filter', () => {
+  const row = fixture();
+  const cursor = purchaseCursor(row, 'PENDING_PAYMENT');
+  assert.deepEqual(
+    parsePurchaseQuery(new URLSearchParams({ cursor, status: 'PENDING_PAYMENT', limit: '1' })),
+    {
+      limit: 1,
+      status: 'PENDING_PAYMENT',
+      before: { createdAt: row.createdAt, id: row.id },
+    },
+  );
+  for (const query of [
+    'limit=01',
+    'limit=0',
+    'cursor=',
+    'cursor=' + cursor,
+    'status=',
+    'userId=' + actor,
+  ])
+    assert.throws(() => parsePurchaseQuery(new URLSearchParams(query)));
 });

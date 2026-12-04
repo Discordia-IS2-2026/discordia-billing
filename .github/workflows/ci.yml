@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Billing checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      # Schema validation/generation only. No database is listening at this address.
+      DATABASE_URL: postgresql://billing_test:unused@127.0.0.1:1/billing_ci_unused
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate Prisma schema
+        run: npm run prisma:validate
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+      - name: Format
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Unit and HTTP tests
+        run: npm test
+        env:
+          NODE_V8_COVERAGE: ${{ github.workspace }}/coverage/raw
+      - name: Build
+        run: npm run build
+      - name: Unit coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-coverage-unit
+          path: coverage/raw/
+          retention-days: 7
+          if-no-files-found: error
+
+  integration:
+    name: Billing PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      NODE_ENV: test
+      # The runner replaces this with its own random-port temporary database URL.
+      DATABASE_URL: postgresql://billing_test:unused@127.0.0.1:1/billing_ci_unused
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: PostgreSQL migrations and integration tests
+        run: npm run test:integration
+        env:
+          NODE_V8_COVERAGE: ${{ github.workspace }}/coverage/raw
+      - name: Integration coverage data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-coverage-integration
+          path: coverage/raw/
+          retention-days: 7
+          if-no-files-found: error
+
+  coverage:
+    name: Billing coverage (70%)
+    needs: [checks, integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Download unit coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: billing-coverage-unit
+          path: coverage/raw/
+      - name: Download integration coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: billing-coverage-integration
+          path: coverage/raw/
+      - name: Enforce combined backend coverage
+        run: npm run test:coverage:report
+      - name: Coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-coverage-report
+          path: |
+            coverage/lcov.info
+            coverage/lcov-report/
+          retention-days: 7
+          if-no-files-found: error

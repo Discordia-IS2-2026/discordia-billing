@@ -6,20 +6,14 @@ Internet. Gateway valida JWT, elimina headers de identidad suministrados por el
 cliente e inyecta `x-user-id`. Billing valida ese UUID y no acepta `userId` en DTOs
 ni query strings. El listener público 4061 continúa aceptando solamente webhooks.
 
-## Integración pendiente en Gateway
+## Integración con Gateway
 
-Esta entrega modifica únicamente Billing. El Gateway actual ya tiene proxy
-genérico `/billing` con JWT e inyección de identidad (`src/app.ts` y
-`src/routes/proxy.ts`), por lo que estas rutas pueden pasar por ese proxy sin
-agregar otro. Antes de habilitar compras públicamente falta un límite distribuido por usuario
-para `POST /billing/me/point-purchases`: recomendado **5 solicitudes/minuto con
-burst 5**, contando también reintentos; responder 429 y `Retry-After`. Reutilizar
-el mecanismo Redis de Gateway, ampliando su clave actual por IP para que esta
-ruta use el actor autenticado; no agregar un contador por proceso en Billing.
-Preservar `Idempotency-Key`, errores Problem Details y `Cache-Control: no-store`.
-El rate limiting **no está aplicado por este repositorio** y es requisito previo
-para la publicación. No publicar 4060 ni utilizar `x-user-id` como autenticación
-desde una red no confiable.
+El proxy genérico `/billing` con JWT e inyección de identidad (`src/app.ts` y
+`src/routes/proxy.ts` de Gateway) incluye el GET del listado sin agregar otro proxy.
+Conserva filtros, cursor, Problem Details y `Cache-Control: no-store`.
+El límite Redis de inicio de compras se aplica solo al POST (5/minuto por defecto,
+incluyendo reintentos), no al GET de recuperación. No publicar 4060 ni utilizar
+`x-user-id` como autenticación desde una red no confiable.
 
 ## Contratos
 
@@ -91,7 +85,7 @@ La URL aparece solamente si el checkout está listo, la compra está pendiente,
 el estado remoto guardado es `created`, no venció y no hay revisión. No compartir
 esa URL ni registrar su contenido en logs.
 
-No se devuelven claves idempotentes, órdenes/pagos remotos, collector IDs,
+Los DTOs de detalle y creación no devuelven claves idempotentes. No se devuelven órdenes/pagos remotos, collector IDs,
 metadatos HMAC, errores internos, lease tokens, correos ni credenciales.
 El POST no verifica/acredita pagos; el retorno del navegador no concede puntos.
 La confirmación autoritativa y el ledger siguen perteneciendo a los workers de
@@ -104,6 +98,34 @@ UUID obligatorio. Solo snapshot local, 200 con DTO anterior. Devuelve el mismo
 Mercado Pago, reconcilia ni actualiza datos. Una compra pendiente cuya fecha ya
 pasó se representa como EXPIRED sin escribir durante el GET. Un pago confirmado
 no se oculta por el vencimiento previo de la intención.
+
+### `GET /billing/me/point-purchases?status=PENDING_PAYMENT&limit=20&cursor=...`
+
+Listado paginado **exclusivamente del actor autenticado**. `status` es opcional:
+`PENDING_PAYMENT`, `PAYMENT_CONFIRMED`, `EXPIRED`, `FAILED` o `CANCELED`.
+Sin filtro incluye todos. `limit` es entero canónico 1–100 (20 por defecto).
+Parámetros desconocidos, repetidos, vacíos o cursor inválido devuelven 400;
+no se admite `userId` ni una identidad alternativa.
+
+Respuesta: `{ "data": [<DTO de compra + idempotencyKey>], "nextCursor": "..." }`.
+Sin resultados: `data: []`, `nextCursor: null`. Cada ítem incluye el snapshot
+comercial, ID, estado, fechas y checkout del detalle. La **clave original**, limitada
+al propietario, permite repetir exactamente el POST de esa intención desde otro
+dispositivo si necesita recuperación. No es un token de autorización y no permite
+consultar operaciones de otra cuenta. No reemplazarla al reintentar ni registrarla
+junto con URLs de checkout en logs. Para continuar un checkout READY basta abrir
+la URL válida devuelta; no hace falta otro POST.
+
+Orden descendente `(createdAt, id)`, cursor exclusivo opaco ligado al filtro de
+estado y lectura `limit+1` con el índice existente `(userId, createdAt, id)`.
+Se carga checkout por lote mediante Prisma, sin consultar al proveedor por fila.
+No hay snapshot fijo entre páginas: cambios concurrentes se reflejan al refrescar.
+Las intenciones pendientes vencidas se filtran como EXPIRED, igual que el detalle,
+sin escribir ni interrumpir la verificación de posibles pagos tardíos.
+
+No consulta Mercado Pago, crea wallets, reconcilia ni cambia compras, pagos,
+ledger o claves. Autorización y `Cache-Control: no-store` se mantienen también
+cuando checkout no está configurado. No requiere migraciones nuevas.
 
 ### `GET /billing/me/wallet`
 
@@ -154,5 +176,5 @@ Todos los resultados tienen `Cache-Control: no-store`.
 5. Verificar una sola acreditación incluso al repetir POST/notificaciones.
 
 No se ejecutaron pagos reales para desarrollar/verificar estos endpoints.
-Los tests usan MP simulado y PostgreSQL temporal. El limiter específico de Gateway
-y la prueba de navegador de punta a punta quedan pendientes.
+Los tests usan MP simulado y PostgreSQL temporal. La prueba con Mercado Pago real
+queda fuera de estas verificaciones.

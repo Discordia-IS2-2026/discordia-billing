@@ -193,7 +193,7 @@ export const premiumPaths = {
       operationId: 'getCurrentPremiumBenefits',
       summary: 'Current paid Premium coverage for the authenticated user',
       description:
-        'Private Gateway-authenticated endpoint. Computed from confirmed dated periods, including expiration even when the worker is stopped. Provider authorization or ACTIVE subscription status alone is insufficient.',
+        'Private Gateway-authenticated endpoint. Requires x-internal-token when INTERNAL_SERVICE_TOKEN is configured; Gateway, Media and Messaging supply this credential and the trusted x-user-id. Computed from confirmed dated periods, including expiration even when the worker is stopped. Provider authorization or ACTIVE subscription status alone is insufficient.',
       security: [{ gatewayBearer: [] }],
       responses: {
         '200': {

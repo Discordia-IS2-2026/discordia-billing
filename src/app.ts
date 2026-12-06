@@ -5,7 +5,7 @@ import { checkHealth, type DatabaseProbe } from './health/health.js';
 import { BadRequestError, HttpError } from './http/errors.js';
 import { readJson, sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
-import { getUserId } from './http/identity.js';
+import { getUserId, requireInternalToken } from './http/identity.js';
 import {
   StaffPointsController,
   staffPointsPath,
@@ -196,6 +196,7 @@ export const createApp = ({
         return;
       }
       if (pathname === '/billing/me/premium/benefits') {
+        requireInternalToken(req.headers, internalToken);
         const actor = getUserId(req.headers);
         if (req.method !== 'GET')
           throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use GET', {

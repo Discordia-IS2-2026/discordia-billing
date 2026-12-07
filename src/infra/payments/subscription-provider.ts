@@ -33,6 +33,8 @@ export class SubscriptionProviderError extends Error {
     public readonly code = outcome === 'REJECTED' ? 'MP_REQUEST_REJECTED' : 'MP_UNAVAILABLE',
     public readonly retryable = outcome === 'UNKNOWN',
     public readonly httpStatus?: number,
+    public readonly retryAfterMs?: number,
+    public readonly diagnostic?: { stage: string; field: string; condition: string },
   ) {
     super('Subscription provider request could not be completed');
   }

@@ -5,13 +5,28 @@ import { checkHealth, type DatabaseProbe } from './health/health.js';
 import { BadRequestError, HttpError } from './http/errors.js';
 import { readJson, sendJson } from './http/json.js';
 import { withHttpHandling } from './http/request-handler.js';
-import { getUserId } from './http/identity.js';
+import { getUserId, requireInternalToken } from './http/identity.js';
+import {
+  StaffPointsController,
+  staffPointsPath,
+  type StaffPointsApi,
+} from './modules/staff-points/staff-points.controller.js';
+import {
+  PublicPointsController,
+  isPointsPath,
+  type PublicPointsApi,
+} from './modules/points/public.controller.js';
 import { isUuid } from './modules/subscriptions/subscriptions.dto.js';
+import { BoostsController, isBoostsPath, type BoostsApi } from './modules/boosts/index.js';
 import {
   notificationPath,
   type NotificationsController,
 } from './modules/premium/notifications.http.js';
 import type { PremiumRepository } from './modules/premium/premium.repository.js';
+import {
+  pointsNotificationPath,
+  type PointNotificationsController,
+} from './modules/points/notifications.http.js';
 import {
   CancellationController,
   cancellationPath,
@@ -23,29 +38,80 @@ import {
 } from './modules/subscriptions/subscriptions.controller.js';
 
 export interface AppDependencies {
+  staffPoints?: StaffPointsApi;
   database: DatabaseProbe;
   logger: Logger;
   readinessTimeoutMs?: number;
   subscriptions?: SubscriptionsApi;
   notifications?: NotificationsController;
+  pointNotifications?: PointNotificationsController;
   premium?: Pick<PremiumRepository, 'benefits'> & Partial<Pick<PremiumRepository, 'badges'>>;
   cancellations?: CancellationApi;
+  points?: PublicPointsApi;
+  boosts?: BoostsApi;
+  internalToken?: string;
 }
 
 export const createApp = ({
+  staffPoints,
   database,
   logger,
   readinessTimeoutMs,
   subscriptions,
   notifications,
+  pointNotifications,
   premium,
   cancellations,
+  points,
+  boosts,
+  internalToken,
 }: AppDependencies) => {
   const controller = subscriptions ? new SubscriptionsController(subscriptions) : null;
   const cancellationController = cancellations ? new CancellationController(cancellations) : null;
+  const pointsController = points ? new PublicPointsController(points) : null;
+  const staffController = staffPoints ? new StaffPointsController(staffPoints) : null;
+  const boostsController = boosts ? new BoostsController(boosts, internalToken) : null;
   return createServer(
     withHttpHandling(async (req, res) => {
       const pathname = (req.url ?? '/').split('?')[0];
+      if (staffPointsPath.test(pathname ?? '')) {
+        if (!staffController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'STAFF_POINTS_UNAVAILABLE',
+            'Administrative points are not configured',
+          );
+        await staffController.handle(req, res, new URL(req.url!, 'http://billing'));
+        return;
+      }
+      if (isPointsPath(pathname ?? '')) {
+        getUserId(req.headers);
+        if (!pointsController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'POINTS_UNAVAILABLE',
+            'Points storage is not configured',
+          );
+        await pointsController.handle(req, res, pathname!);
+        return;
+      }
+      if (isBoostsPath(pathname ?? '')) {
+        if (!boostsController)
+          throw new HttpError(
+            503,
+            'Service Unavailable',
+            'BOOSTS_UNAVAILABLE',
+            'Boost charges are not configured',
+          );
+        await boostsController.handle(req, res, pathname!);
+        return;
+      }
+      if (pathname === pointsNotificationPath && pointNotifications) {
+        await pointNotifications.handle(req, res);
+        return;
+      }
       if (pathname === '/billing/users/premium-badges') {
         getUserId(req.headers);
         if (req.method !== 'POST')
@@ -130,6 +196,7 @@ export const createApp = ({
         return;
       }
       if (pathname === '/billing/me/premium/benefits') {
+        requireInternalToken(req.headers, internalToken);
         const actor = getUserId(req.headers);
         if (req.method !== 'GET')
           throw new HttpError(405, 'Method Not Allowed', 'METHOD_NOT_ALLOWED', 'Use GET', {

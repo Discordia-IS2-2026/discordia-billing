@@ -27,6 +27,24 @@ en el servidor y persistido antes de llamar a MP.
 
 ## HTTP actual
 
+### Consulta de cobertura pagada
+
+`GET /billing/me/premium/benefits` devuelve
+`{ "data": { "active": boolean, "validUntil": string | null } }`.
+La fecha se serializa en UTC con `Date.toISOString()`. La cobertura se deriva de
+períodos pagados vigentes; cancelar la renovación no elimina un período ya pagado.
+
+El endpoint permanece privado. Además de `x-user-id` inyectado por un componente
+autenticado, exige `x-internal-token` cuando Billing configura
+`INTERNAL_SERVICE_TOKEN` (comparación de tiempo constante; 401 ante ausencia o
+token incorrecto). Gateway y Media ya envían ese token. Messaging reutiliza este
+contrato para emojis externos y omite el header cuando no tiene token configurado.
+El secreto es opcional; sin él se confía en la red privada. Si Billing lo configura,
+los consumidores deben enviar el mismo token. La validación de cobertura siempre
+se mantiene y un rechazo de autenticación no concede Premium.
+
+### Catálogo y contratación
+
 GET /billing/plans devuelve `{ "data": [...] }` con planes enabled, ordenados por code/id. Cada plan
 incluye id, code, name, amountMinor (string decimal entero), currency, frequency e interval.
 

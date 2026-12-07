@@ -9,6 +9,7 @@ import { serializableTransaction } from '../../infra/database/transaction.js';
 import { currentCoverage } from './premium-periods.js';
 import { PremiumProcessingError, retryDelay } from './premium.errors.js';
 import { confirmCancellationIntent } from '../subscriptions/cancellation-state.js';
+import { notificationAccredited } from '../../infra/notification-timing.js';
 
 export type NotificationTopic =
   'payment' | 'subscription_preapproval' | 'subscription_authorized_payment';
@@ -74,18 +75,18 @@ export class PremiumRepository {
     );
   }
 
-  receive(topic: NotificationTopic, resourceId: string, now = new Date()) {
-    return this.db.mercadoPagoNotification.upsert({
-      where: { topic_resourceId: { topic, resourceId } },
-      create: { topic, resourceId, firstReceivedAt: now, lastReceivedAt: now, nextAttemptAt: now },
-      update: {
-        requestedGeneration: { increment: 1 },
-        lastReceivedAt: now,
-        nextAttemptAt: now,
-        attempts: 0,
-        lastErrorCode: null,
-      },
-    });
+  async receive(topic: NotificationTopic, resourceId: string, now = new Date()) {
+    // Atomic conflict update: duplicate deliveries cannot move an outstanding retry earlier.
+    const rows = await this.db.$queryRaw<MercadoPagoNotification[]>`
+      INSERT INTO "MercadoPagoNotification" (id, topic, "resourceId", "firstReceivedAt", "lastReceivedAt", "nextAttemptAt")
+      VALUES (${randomUUID()}::uuid, ${topic}, ${resourceId}, ${now}, ${now}, ${now})
+      ON CONFLICT (topic, "resourceId") DO UPDATE SET
+        "requestedGeneration" = "MercadoPagoNotification"."requestedGeneration" + 1,
+        "lastReceivedAt" = ${now},
+        "nextAttemptAt" = CASE WHEN "MercadoPagoNotification"."requestedGeneration" <= "MercadoPagoNotification"."processedGeneration"
+          THEN ${now} ELSE "MercadoPagoNotification"."nextAttemptAt" END
+      RETURNING *`;
+    return rows[0]!;
   }
 
   async claim(now = new Date()): Promise<MercadoPagoNotification | null> {
@@ -110,6 +111,7 @@ export class PremiumRepository {
     error: string | null,
     now = new Date(),
     blocked = false,
+    delayMs?: number,
   ) {
     return this.db.mercadoPagoNotification.updateMany({
       where: { id: receipt.id, leaseToken: receipt.leaseToken },
@@ -120,7 +122,7 @@ export class PremiumRepository {
         ...(blocked ? { blockedGeneration: receipt.requestedGeneration } : {}),
         ...(error
           ? {
-              nextAttemptAt: new Date(now.getTime() + retryDelay(receipt.attempts)),
+              nextAttemptAt: new Date(now.getTime() + (delayMs ?? retryDelay(receipt.attempts))),
             }
           : { processedGeneration: receipt.requestedGeneration, attempts: 0, nextAttemptAt: now }),
       },
@@ -136,7 +138,7 @@ export class PremiumRepository {
         UPDATE "PremiumSubscription" SET "nextPaymentReconcileAt" = ${new Date(now.getTime() + 900000)},
           "paymentReconcileToken" = ${token}::uuid, "paymentReconcileAttempts" = "paymentReconcileAttempts" + 1
         WHERE "id" = (SELECT "id" FROM "PremiumSubscription"
-          WHERE NOT "paymentReconcileBlocked" AND "nextPaymentReconcileAt" <= ${now} AND ("providerSubscriptionId" IS NOT NULL OR (
+          WHERE NOT "paymentReconcileBlocked" AND "paymentReconcileClosedAt" IS NULL AND "nextPaymentReconcileAt" <= ${now} AND ("providerSubscriptionId" IS NOT NULL OR (
             "status" IN ('CREATING', 'RECONCILIATION_REQUIRED') AND "createdAt" <= ${new Date(now.getTime() - 120000)}))
           ORDER BY "nextPaymentReconcileAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING "id", "paymentReconcileAttempts"`;
@@ -149,6 +151,7 @@ export class PremiumRepository {
     code: string,
     blocked: boolean,
     now = new Date(),
+    delayMs?: number,
   ) {
     return this.db.premiumSubscription.updateMany({
       where: { id: claim.id, paymentReconcileToken: claim.token },
@@ -156,21 +159,37 @@ export class PremiumRepository {
         paymentReconcileToken: null,
         paymentReconcileBlocked: blocked,
         paymentReconcileErrorCode: code,
-        nextPaymentReconcileAt: new Date(now.getTime() + retryDelay(claim.attempts)),
+        nextPaymentReconcileAt: new Date(now.getTime() + (delayMs ?? retryDelay(claim.attempts))),
       },
     });
   }
 
-  reconciliationComplete(id: string, claim?: ReconciliationClaim, now = new Date()) {
+  reconciliationComplete(
+    id: string,
+    claim?: ReconciliationClaim,
+    now = new Date(),
+    close = false,
+    intervalMs = 900000,
+  ) {
     return this.db.premiumSubscription.updateMany({
-      where: { id, ...(claim ? { paymentReconcileToken: claim.token } : {}) },
+      where: {
+        id,
+        ...(claim ? { paymentReconcileToken: claim.token } : {}),
+        ...(close
+          ? {
+              providerStatus: 'cancelled',
+              providerUpdatedAt: { lte: new Date(now.getTime() - 7 * 86400000) },
+            }
+          : {}),
+      },
       data: {
         lastReconciledAt: now,
+        paymentReconcileClosedAt: close ? now : null,
         paymentReconcileToken: null,
         paymentReconcileAttempts: 0,
         paymentReconcileBlocked: false,
         paymentReconcileErrorCode: null,
-        nextPaymentReconcileAt: new Date(now.getTime() + 900000),
+        nextPaymentReconcileAt: new Date(now.getTime() + intervalMs),
       },
     });
   }
@@ -234,6 +253,7 @@ export class PremiumRepository {
         data: {
           providerStatus: contract.status,
           providerUpdatedAt: contract.updatedAt,
+          paymentReconcileClosedAt: null,
           ...(contract.status === 'cancelled' ? { status: 'CANCELED' } : {}),
         },
       });
@@ -243,7 +263,7 @@ export class PremiumRepository {
 
   async record(charge: VerifiedCharge) {
     // Serialize per subscription; retries cannot create a second payment/period.
-    return serializableTransaction(this.db, async (tx) => {
+    const result = await serializableTransaction(this.db, async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "PremiumSubscription" WHERE "id" = ${charge.subscriptionId}::uuid FOR UPDATE`;
       const subscription = await tx.premiumSubscription.findUniqueOrThrow({
         where: { id: charge.subscriptionId },
@@ -269,7 +289,24 @@ export class PremiumRepository {
           previous.providerInvoiceId !== charge.providerInvoiceId
         )
           throw new PremiumProcessingError('PAYMENT_IDENTITY_MISMATCH');
-        return previous;
+        if (
+          previous.amountMinor !== charge.amountMinor ||
+          previous.currency !== charge.currency ||
+          previous.approvedAt.getTime() !== charge.approvedAt.getTime()
+        )
+          throw new PremiumProcessingError('PAYMENT_TERMS_MISMATCH');
+        const period = await tx.premiumPeriod.findUnique({ where: { paymentId: previous.id } });
+        if (
+          period &&
+          (period.startsAt.getTime() !== charge.startsAt.getTime() ||
+            period.endsAt.getTime() !== charge.endsAt.getTime())
+        )
+          throw new PremiumProcessingError('PAYMENT_PERIOD_MISMATCH');
+        if (!period)
+          await tx.premiumPeriod.create({
+            data: { paymentId: previous.id, startsAt: charge.startsAt, endsAt: charge.endsAt },
+          });
+        return { payment: previous, accredited: !period };
       }
       const payment = await tx.premiumPayment.create({
         data: {
@@ -294,8 +331,10 @@ export class PremiumRepository {
           lastErrorCode: null,
         },
       });
-      return payment;
+      return { payment, accredited: true };
     });
+    if (result.accredited) notificationAccredited();
+    return result.payment;
   }
 
   async benefits(userId: string, now = new Date()) {

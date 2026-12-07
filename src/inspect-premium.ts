@@ -6,6 +6,7 @@ import { PremiumRepository } from './modules/premium/premium.repository.js';
 import { PremiumInspector } from './modules/premium/premium-inspector.js';
 import { PremiumProcessingError } from './modules/premium/premium.errors.js';
 import { inspectPremiumCommand } from './modules/premium/inspect-premium.command.js';
+import { DatabaseProviderCooldown } from './infra/payments/provider-cooldown.js';
 
 const result = await inspectPremiumCommand(process.argv.slice(2), () => {
   let config;
@@ -17,9 +18,13 @@ const result = await inspectPremiumCommand(process.argv.slice(2), () => {
   if (!config.mercadoPago || !config.premium)
     throw new PremiumProcessingError('INSPECTION_CONFIGURATION_REQUIRED');
   const db = createDatabase(config.database);
+  const cooldown = new DatabaseProviderCooldown(db.client, `premium:${config.premium.collectorId}`);
   const provider = new MercadoPagoPremiumProvider(
     config.mercadoPago.accessToken,
     config.mercadoPago.timeoutMs,
+    fetch,
+    // Inspector is strictly read-only, including operational scheduling/throttle tables.
+    { remaining: () => cooldown.remaining(), defer: async () => undefined },
   );
   return {
     inspector: new PremiumInspector(new PremiumRepository(db.client), provider, config.premium),

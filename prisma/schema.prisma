@@ -51,6 +51,12 @@ enum PremiumSubscriptionStatus {
   FAILED
 }
 
+// Application-scoped HTTP throttle; contains no access tokens or financial data.
+model ProviderCooldown {
+  key   String   @id @db.VarChar(128)
+  until DateTime @db.Timestamptz(3)
+}
+
 model SubscriptionPlan {
   id            String                @id @default(uuid()) @db.Uuid
   code          String                @unique @db.VarChar(64)
@@ -95,6 +101,7 @@ model PremiumSubscription {
   paymentReconcileBlocked   Boolean                   @default(false)
   paymentReconcileErrorCode String?                   @db.VarChar(64)
   paymentReconcileToken     String?                   @db.Uuid
+  paymentReconcileClosedAt  DateTime?                 @db.Timestamptz(3)
   payments                  PremiumPayment[]
   cancellation              PremiumCancellation?
 
@@ -189,4 +196,208 @@ model PremiumCancellationRequest {
   createdAt      DateTime            @default(now()) @db.Timestamptz(3)
 
   @@id([userId, key])
+}
+
+enum LedgerEntryType {
+  POINT_PURCHASE
+  BOOST_PURCHASE
+  EMOJI_PURCHASE
+  PREMIUM_REWARD
+  COMPENSATION
+}
+
+// Balance/version can only advance through the LedgerEntry INSERT trigger.
+model Wallet {
+  id        String        @id @default(uuid()) @db.Uuid
+  userId    String        @unique @db.Uuid
+  balance   BigInt        @default(0)
+  version   BigInt        @default(0)
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime      @default(now()) @updatedAt @db.Timestamptz(3)
+  entries   LedgerEntry[]
+}
+
+// Single-entry, append-only. SQL additionally enforces signs, actor/reason and chain integrity.
+model LedgerEntry {
+  id            String          @id @default(uuid()) @db.Uuid
+  walletId      String          @db.Uuid
+  wallet        Wallet          @relation(fields: [walletId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  type          LedgerEntryType
+  delta         BigInt
+  originType    String          @db.VarChar(64)
+  originId      String          @db.VarChar(128)
+  reason        String?         @db.VarChar(500)
+  actorId       String?         @db.Uuid
+  version       BigInt
+  balanceAfter  BigInt
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  pointPurchase PointPurchase?
+
+  @@unique([type, originType, originId])
+  @@unique([walletId, version])
+}
+
+enum PointPurchaseStatus {
+  PENDING_PAYMENT
+  PAYMENT_CONFIRMED
+  CANCELED
+  EXPIRED
+  FAILED
+}
+
+enum PointPaymentStatus {
+  CREATED
+  PENDING
+  UNKNOWN
+  APPROVED
+  REJECTED
+  CANCELED
+}
+
+model PointPackage {
+  id          String          @id @default(uuid()) @db.Uuid
+  code        String          @unique @db.VarChar(64)
+  name        String          @db.VarChar(100)
+  points      BigInt
+  amountMinor BigInt
+  currency    String          @db.Char(3)
+  enabled     Boolean         @default(false)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @db.Timestamptz(3)
+  purchases   PointPurchase[]
+}
+
+// Commercial terms and request identity are immutable; status is independent of fulfillment.
+model PointPurchase {
+  id                    String              @id @default(uuid()) @db.Uuid
+  userId                String              @db.Uuid
+  packageId             String              @db.Uuid
+  package               PointPackage        @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  packageCode           String              @db.VarChar(64)
+  packageName           String              @db.VarChar(100)
+  points                BigInt
+  amountMinor           BigInt
+  currency              String              @db.Char(3)
+  idempotencyKey        String              @db.VarChar(128)
+  status                PointPurchaseStatus @default(PENDING_PAYMENT)
+  createdAt             DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime            @updatedAt @db.Timestamptz(3)
+  payments              PointPayment[]
+  expiresAt             DateTime            @db.Timestamptz(3)
+  checkout              PointCheckout?
+  charges               PointCharge[]
+  creditedAt            DateTime?           @db.Timestamptz(3)
+  creditedLedgerEntryId String?             @unique @db.Uuid
+  creditedLedgerEntry   LedgerEntry?        @relation(fields: [creditedLedgerEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paymentReviewRequired Boolean             @default(false)
+  paymentReviewCode     String?             @db.VarChar(64)
+
+  @@unique([userId, idempotencyKey])
+  @@unique([id, amountMinor, currency])
+  @@index([userId, createdAt, id])
+  @@index([packageId])
+}
+
+// Mutable attempts, NOT ledger entries or proof of point accreditation.
+model PointPayment {
+  id                String             @id @default(uuid()) @db.Uuid
+  purchaseId        String             @db.Uuid
+  purchase          PointPurchase      @relation(fields: [purchaseId, amountMinor, currency], references: [id, amountMinor, currency], onDelete: Restrict, onUpdate: Restrict)
+  attemptKey        String             @db.VarChar(128)
+  provider          String             @db.VarChar(32)
+  providerPaymentId String?            @db.VarChar(128)
+  amountMinor       BigInt
+  currency          String             @db.Char(3)
+  status            PointPaymentStatus @default(CREATED)
+  providerUpdatedAt DateTime?          @db.Timestamptz(3)
+  verifiedAt        DateTime?          @db.Timestamptz(3)
+  createdAt         DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @db.Timestamptz(3)
+  checkout          PointCheckout?
+
+  @@unique([id, purchaseId])
+  @@unique([purchaseId, attemptKey])
+  @@unique([provider, providerPaymentId])
+  @@index([purchaseId, createdAt, id])
+}
+
+enum PointCheckoutStatus {
+  PREPARED
+  CREATING
+  READY
+  UNCERTAIN
+  REJECTED
+  REVIEW_REQUIRED
+  EXPIRED
+}
+
+// Durable order creation plus independently leased financial verification schedule.
+model PointCheckout {
+  id                   String              @id @default(uuid()) @db.Uuid
+  purchaseId           String              @unique @db.Uuid
+  purchase             PointPurchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  paymentId            String              @unique @db.Uuid
+  payment              PointPayment        @relation(fields: [paymentId, purchaseId], references: [id, purchaseId], onDelete: Restrict, onUpdate: Restrict)
+  status               PointCheckoutStatus @default(PREPARED)
+  providerOrderId      String?             @unique @db.VarChar(128)
+  checkoutUrl          String?             @db.VarChar(2048)
+  providerStatus       String?             @db.VarChar(64)
+  backUrl              String              @db.VarChar(2048)
+  collectorId          String              @db.VarChar(30)
+  expirationSeconds    Int
+  dispatchedAt         DateTime?           @db.Timestamptz(3)
+  leaseToken           String?             @db.Uuid
+  leaseUntil           DateTime?           @db.Timestamptz(3)
+  attempts             Int                 @default(0)
+  nextAttemptAt        DateTime            @default(now()) @db.Timestamptz(3)
+  lastErrorCode        String?             @db.VarChar(64)
+  createdAt            DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @db.Timestamptz(3)
+  verifiedOrderId      String?             @unique @db.VarChar(128)
+  providerUpdatedAt    DateTime?           @db.Timestamptz(3)
+  paymentSnapshotHash  String?             @db.Char(64)
+  nextVerifyAt         DateTime            @default(now()) @db.Timestamptz(3)
+  verifyAttempts       Int                 @default(0)
+  verifyBlocked        Boolean             @default(false)
+  verifyToken          String?             @db.Uuid
+  verifyUntil          DateTime?           @db.Timestamptz(3)
+  verifyErrorCode      String?             @db.VarChar(64)
+  verificationClosedAt DateTime?           @db.Timestamptz(3)
+
+  @@unique([paymentId, purchaseId])
+  @@index([status, nextAttemptAt, id])
+  @@index([verifyBlocked, nextVerifyAt, id])
+}
+
+// Verified approved financial facts; immutable, independent of mutable attempts.
+model PointCharge {
+  id                String        @id @default(uuid()) @db.Uuid
+  purchaseId        String        @db.Uuid
+  purchase          PointPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  providerPaymentId String        @unique @db.VarChar(128)
+  providerOrderId   String        @db.VarChar(128)
+  amountMinor       BigInt
+  currency          String        @db.Char(3)
+  // Orders exposes a modification timestamp, not necessarily an individual approval date.
+  providerUpdatedAt DateTime      @db.Timestamptz(3)
+  verifiedAt        DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([purchaseId, verifiedAt, id])
+}
+
+model PointOrderNotification {
+  id                  String    @id @default(uuid()) @db.Uuid
+  resourceId          String    @unique @db.VarChar(128)
+  requestedGeneration Int       @default(1)
+  processedGeneration Int       @default(0)
+  blockedGeneration   Int       @default(0)
+  attempts            Int       @default(0)
+  nextAttemptAt       DateTime  @default(now()) @db.Timestamptz(3)
+  leaseToken          String?   @db.Uuid
+  leaseUntil          DateTime? @db.Timestamptz(3)
+  lastErrorCode       String?   @db.VarChar(64)
+  firstReceivedAt     DateTime  @default(now()) @db.Timestamptz(3)
+  lastReceivedAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([nextAttemptAt, id])
 }
